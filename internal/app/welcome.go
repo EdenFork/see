@@ -42,9 +42,14 @@ type welcomeClone struct {
 // welcomeWindow fills the welcome window (welcomeWindowSize), its title
 // bar hidden behind the left side, as Xcode's.
 func (a *App) welcomeWindow(c *ui.Context) {
-	ui.Row(c).Fill().DragWindow().Children(func() {
-		a.welcomeIntro(c)
-		a.welcomeRecent(c)
+	ui.Column(c).Fill().DragWindow().Children(func() {
+		// The window drains feedback too (windows.go): the toasts of the
+		// welcome window's own actions, as a folder that does not open,
+		// must not wait for a workspace to appear under.
+		ui.Row(c).Grow(1).FillWidth().Children(func() {
+			a.welcomeIntro(c)
+			a.welcomeRecent(c)
+		})
 	})
 	if a.clone.open {
 		a.clonePanel(c)

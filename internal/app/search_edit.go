@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"see/internal/search"
-	"see/internal/workspace"
 	"see/locales"
 )
 
@@ -252,7 +251,7 @@ func (a *App) newSearchExcerpt(f *searchEditFile, first int, lines []string) *se
 	buf.SetLanguage(languageFor(filepath.Base(f.path), ""))
 	x.st = &editor.State{
 		Buffer:          buf,
-		Label:           fmt.Sprintf("%s:%d", workspace.RelPath(a.root, f.path), first+1),
+		Label:           fmt.Sprintf("%s:%d", a.workspacePath(f.path), first+1),
 		Bindings:        editorBindings(),
 		Theme:           a.edTheme,
 		FitContent:      true,
@@ -455,7 +454,7 @@ func (a *App) searchEditHeader(c *ui.Context, g *group, v *searchEditView, f *se
 		Background(colors(c).TabBar).BorderWidth(1, 0, 1, 0).BorderColor(colors(c).Hairline).
 		Cursor(ui.CursorPointer).Label(f.path).Tooltip(searchEditText("searchEditOpenFile"))
 	header.OnClick(func() {
-		a.focus = g
+		a.observeFocusedGroup(g)
 		var pos *editor.Pos
 		if len(f.excerpts) > 0 {
 			pos = &editor.Pos{Line: f.excerpts[0].first}
@@ -465,7 +464,7 @@ func (a *App) searchEditHeader(c *ui.Context, g *group, v *searchEditView, f *se
 	header.Children(func() {
 		fileIcon(c, filepath.Base(f.path), 14)
 		ui.Text(c, filepath.Base(f.path)).FontSize(12).Bold().SingleLine().Shrink(0)
-		if dir := filepath.Dir(workspace.RelPath(a.root, f.path)); dir != "." {
+		if dir := filepath.Dir(a.workspacePath(f.path)); dir != "." {
 			ui.Text(c, filepath.ToSlash(dir)).FontSize(11).TextColor(colors(c).Dim).SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(1)
 		}
 		if f.dirty() {
@@ -521,7 +520,7 @@ func (a *App) searchExcerptView(c *ui.Context, g *group, v *searchEditView, f *s
 				n := ui.Row(c).Height(rowH).FillWidth().Justify(ui.End).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 					Tooltip(searchEditText("searchEditOpenLine"))
 				n.OnClick(func() {
-					a.focus = g
+					a.observeFocusedGroup(g)
 					a.openIn(g, f.path, goTo{pos: &editor.Pos{Line: line}})
 				})
 				n.Children(func() {
@@ -531,7 +530,7 @@ func (a *App) searchExcerptView(c *ui.Context, g *group, v *searchEditView, f *s
 		})
 		view := editor.View(c, st).Grow(1).Bind(&x.focus)
 		if view.FocusWithin() {
-			a.focus = g
+			a.observeFocusedGroup(g)
 		}
 	})
 }

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"see/internal/cli"
 	"see/internal/config"
 	"see/locales"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -23,6 +25,18 @@ import (
 	"see/internal/shellpath"
 	"see/internal/workspace"
 )
+
+const gtkUsePortalEnv = "GTK_USE_PORTAL"
+
+func setGTKUsePortalDefault(portalAvailable func() bool) error {
+	if _, ok := os.LookupEnv(gtkUsePortalEnv); ok {
+		return nil
+	}
+	if !portalAvailable() {
+		return nil
+	}
+	return os.Setenv(gtkUsePortalEnv, "1")
+}
 
 func Main() {
 	if args, command := cli.Invocation(os.Args[0], os.Args[1:]); command {
@@ -38,10 +52,24 @@ func Main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	if runtime.GOOS == "linux" {
+		if err := setGTKUsePortalDefault(gtkPortalFileChooserAvailable); err != nil {
+			log.Printf("see: set %s: %v", gtkUsePortalEnv, err)
+		}
+	}
 	shellpath.Start()
 	mygo.Use(native.Plugin)
 	cfg := config.Load(config.Path())
 	a := newApp(cfg)
+	if note := configLoadNote(cfg); note != "" {
+		// The configuration degraded: tell the user what was reset rather
+		// than silently starting over, and keep it in the log where the
+		// welcome screen's note cannot reach.
+		for _, issue := range cfg.Issues() {
+			log.Printf("see: settings: %s", issue.Error())
+		}
+		a.welcomeNote = note
+	}
 	a.hasWelcome = true
 	var (
 		win, welcome   *mygo.Window
@@ -51,6 +79,8 @@ func Main() {
 		projects       []*projectWindow
 		active         *projectWindow
 		varSetMenu     func()
+		mergeAvailable bool
+		mergeKnown     bool
 		createProject  func(string)
 		openProject    func(string) *projectWindow
 		forceNewWindow bool // openProject skips reusing a window for its folder
@@ -60,6 +90,8 @@ func Main() {
 	)
 	refreshEditorPrefs := func() { applyEditorPrefsToProjects(projects) }
 	a.editorPrefsChanged = refreshEditorPrefs
+	refreshVibrancy := func() { applyVibrancyToProjects(projects, cfg) }
+	a.vibrancyChanged = refreshVibrancy
 	refreshGitDiscovery := func() {
 		for _, p := range projects {
 			if p.win != nil && !p.win.IsDestroyed() {
@@ -103,7 +135,7 @@ func Main() {
 			MinWidth:  480,
 			MinHeight: 320,
 			// The toolbar shares a line with the window controls, and the
-			// navigator shows the desktop's material through it, as
+			// navigator can show the desktop's material through it, as
 			// Xcode's: macOS's sidebar material, Mica on Windows 11, and
 			// a plain background on Linux, which has none. A compact bar:
 			// macOS's inset style would add a toolbar 52 points high, so
@@ -111,10 +143,14 @@ func Main() {
 			TitleBarStyle:        mygo.TitleBarHidden,
 			TitleBarHeight:       toolbarHeight,
 			TrafficLightPosition: &mygo.Point{X: 20, Y: (toolbarHeight - trafficLightSize) / 2},
-			Vibrancy:             mygo.VibrancySidebar,
-			Hidden:               true, // until a folder opens (windows.sync)
-			Content:              ui.View(func(c *ui.Context) { a.view(c); wins.sync(win) }),
+			// On Windows a material can change only in a window created with
+			// one; the configured material is applied before the window shows.
+			Vibrancy: mygo.VibrancySidebar,
+			Hidden:   true, // until a folder opens (windows.sync)
+			Content:  ui.View(func(c *ui.Context) { a.view(c); wins.sync(win) }),
 		})
+		win.SetVibrancy(projectWindowVibrancy(cfg))
+		configureProjectWindowTabs(win)
 		// The welcome window, as Xcode's: of its own, of one size, its
 		// buttons over its left side.
 		welcome = mygo.NewWindow(mygo.WindowOptions{
@@ -152,6 +188,16 @@ func Main() {
 				varSetMenu()
 			}
 		}
+		refreshMenuAfterWindowMove := func() {
+			if varSetMenu == nil {
+				return
+			}
+			canMerge := canMergeProjectWindows(projects, active)
+			if mergeKnown && mergeAvailable == canMerge {
+				return
+			}
+			varSetMenu()
+		}
 		revealOpenFile = func(requester *App, path string) bool {
 			path = workspace.DocPath("", "", path)
 			for _, p := range projects {
@@ -166,13 +212,24 @@ func Main() {
 			return false
 		}
 		win.OnFocus(func() { activate(primary); a.clearNotifyIncoming() })
+		win.OnMove(refreshMenuAfterWindowMove)
 		welcome.OnFocus(func() { activate(primary); a.clearNotifyIncoming() })
 		createProject = func(path string) { openProject(path) }
 		openProject = func(path string) *projectWindow {
 			a.showWelcome = false
 			wins.sync(nil)
 			if path != "" && !forceNewWindow {
-				if root, err := workspace.CanonicalRoot(path); err == nil {
+				if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(path), ".code-workspace") {
+					if identity, err := filepath.Abs(path); err == nil {
+						for _, p := range projects {
+							if p.app.workspaceID == filepath.Clean(identity) {
+								p.win.Show()
+								p.win.Focus()
+								return p
+							}
+						}
+					}
+				} else if root, err := workspace.CanonicalRoot(path); err == nil {
 					for _, p := range projects {
 						if p.app.root == root {
 							p.win.Show()
@@ -186,6 +243,7 @@ func Main() {
 			child.trustChanged = a.trustChanged
 			child.editorPrefsChanged = refreshEditorPrefs
 			child.gitDiscoveryChanged = refreshGitDiscovery
+			child.vibrancyChanged = refreshVibrancy
 			child.ownsStandaloneSession = false
 			child.version = a.version
 			child.hasWelcome = true
@@ -202,6 +260,8 @@ func Main() {
 				TrafficLightPosition: &mygo.Point{X: 20, Y: (toolbarHeight - trafficLightSize) / 2},
 				Vibrancy:             mygo.VibrancySidebar, Content: ui.View(child.view),
 			})
+			childWin.SetVibrancy(projectWindowVibrancy(cfg))
+			configureProjectWindowTabs(childWin)
 			p := &projectWindow{app: child, win: childWin}
 			projects = append(projects, p)
 			child.post.set(platform.SchedulerFunc(func(fn func()) { childWin.Update(fn) }))
@@ -229,6 +289,7 @@ func Main() {
 				})
 			})
 			childWin.OnFocus(func() { activate(p); child.clearNotifyIncoming() })
+			childWin.OnMove(refreshMenuAfterWindowMove)
 			childWin.OnClose(func(e *mygo.CloseEvent) {
 				if quitting {
 					return
@@ -246,6 +307,8 @@ func Main() {
 						childWin.Destroy()
 						if active == p {
 							activate(primary)
+						} else if varSetMenu != nil {
+							varSetMenu()
 						}
 						if len(projects) == 1 && a.root == "" {
 							wins.reopen()
@@ -279,6 +342,16 @@ func Main() {
 				p.win.Show()
 				p.win.Focus()
 				p.win.Update(func() {}) // draws the file
+				return
+			}
+			if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(path), ".code-workspace") {
+				if a.root == "" {
+					a.openWorkspace(path)
+					wins.sync(nil)
+					win.Focus()
+				} else {
+					openProject(path)
+				}
 				return
 			}
 			if fi, err := os.Stat(path); err == nil && fi.IsDir() {
@@ -338,6 +411,9 @@ func Main() {
 				win.Update(func() {
 					if len(projects) <= 1 {
 						wins.closeMain()
+						if varSetMenu != nil {
+							varSetMenu()
+						}
 						return
 					}
 					var closePrimary func()
@@ -348,6 +424,9 @@ func Main() {
 						a.closeWorkspace()
 						a.showWelcome = false
 						wins.sync(nil)
+						if varSetMenu != nil {
+							varSetMenu()
+						}
 					}
 					closePrimary()
 				})
@@ -389,6 +468,15 @@ func Main() {
 					return
 				}
 				path := req.Path
+				if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(path), ".code-workspace") {
+					forceNewWindow = req.NewWindow
+					p := openProject(path)
+					forceNewWindow = false
+					wins.sync(nil)
+					p.win.Show()
+					p.win.Focus()
+					return
+				}
 				if p := projectHolding(projects, path); p != nil && !req.NewWindow {
 					p.app.revealCLIPath(path)
 					wins.sync(nil)
@@ -425,6 +513,8 @@ func Main() {
 			if current == nil {
 				current = primary
 			}
+			canMerge := canMergeProjectWindows(projects, active)
+			mergeAvailable, mergeKnown = canMerge, true
 			currentApp, currentWin := current.app, current.win
 			mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 				appMenu(currentApp), currentApp.fileMenu(currentWin.Update), {Role: mygo.RoleEditMenu},
@@ -448,7 +538,12 @@ func Main() {
 						currentWin.Update(func() { currentApp.cfg.HideDocComments = !currentApp.cfg.HideDocComments; currentApp.settingsChanged() })
 					}},
 					{Label: locales.Folding(), Submenu: currentApp.foldingMenu(currentWin.Update)},
-				}...)}, {Role: mygo.RoleWindowMenu},
+				}...)}, projectWindowMenu(runtime.GOOS == "darwin", canMerge, func() {
+					mergeProjectWindows(projects, active)
+					if varSetMenu != nil {
+						varSetMenu()
+					}
+				}),
 			}))
 			mygo.App.Dock.SetMenu(mygo.NewMenu(dockRecentItems(cfg.Recent, func(path string) {
 				win.Update(func() {
@@ -544,13 +639,15 @@ func projectHolding(projects []*projectWindow, path string) *projectWindow {
 		}
 	}
 	var best *projectWindow
+	var bestRoot string
 	for _, p := range projects {
-		root := p.app.root
-		if root == "" || (p.win != nil && p.win.IsDestroyed()) || !workspace.Within(root, path) {
+		root := p.app.workspaceRootForPath(path)
+		if root == "" || (p.win != nil && p.win.IsDestroyed()) {
 			continue
 		}
-		if best == nil || len(root) > len(best.app.root) {
+		if best == nil || len(root) > len(bestRoot) {
 			best = p
+			bestRoot = root
 		}
 	}
 	return best

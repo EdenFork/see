@@ -20,7 +20,7 @@ type renamePrompt struct {
 }
 
 func (a *App) beginRename(path string) {
-	if path == a.root || !workspace.Within(a.root, path) || isPlaceholder(path) {
+	if a.isWorkspaceFolder(path) || !a.withinWorkspace(path) || isPlaceholder(path) {
 		return
 	}
 	a.renameEntry = &renamePrompt{path: path, name: filepath.Base(path)}
@@ -28,7 +28,7 @@ func (a *App) beginRename(path string) {
 
 func (a *App) renameField(c *ui.Context, q *renamePrompt) {
 	ui.Column(c).Grow(1).Children(func() {
-		field := ui.TextInput(c, &q.name).Label(locales.MsgRename()+filepath.Base(q.path)).Grow(1).Height(20).Padding(0, 4).FontSize(12).AutoFocus()
+		field := ui.TextInput(c, &q.name).Label(locales.MsgRename()+filepath.Base(q.path)).Grow(1).Height(20).Padding(0, 4).FontSize(12).TextColor(colors(c).Text).AutoFocus()
 		if !q.selected {
 			q.selected = true
 			stem := strings.TrimSuffix(q.name, filepath.Ext(q.name))
@@ -38,10 +38,10 @@ func (a *App) renameField(c *ui.Context, q *renamePrompt) {
 			field.SetTextSelection(0, utf8.RuneCountInString(stem))
 		}
 		if field.Submitted() {
-			a.submitRename(q)
+			a.submitRename(c, q)
 		}
 		if field.Shortcut(0, ui.KeyEscape) {
-			a.renameEntry = nil
+			a.endRename(c)
 		}
 		if q.err != "" {
 			ui.Text(c, q.err).TextColor(colors(c).Err).FontSize(11).Wrap()
@@ -49,7 +49,12 @@ func (a *App) renameField(c *ui.Context, q *renamePrompt) {
 	})
 }
 
-func (a *App) submitRename(q *renamePrompt) {
+func (a *App) endRename(c *ui.Context) {
+	a.renameEntry = nil
+	a.tree.List.Handle.Focus(c)
+}
+
+func (a *App) submitRename(c *ui.Context, q *renamePrompt) {
 	if a.renameEntry != q {
 		return
 	}
@@ -60,11 +65,11 @@ func (a *App) submitRename(q *renamePrompt) {
 	}
 	dst := filepath.Join(filepath.Dir(q.path), name)
 	if dst == q.path {
-		a.renameEntry = nil
+		a.endRename(c)
 		return
 	}
 	gen := a.gen
-	a.renameEntry = nil
+	a.endRename(c)
 	go func() {
 		target, err := os.Lstat(dst)
 		if err == nil {
@@ -111,6 +116,7 @@ func (a *App) renamed(old, dst string) {
 		}
 		rel, _ := filepath.Rel(old, path)
 		next := filepath.Join(dst, rel)
+		pendingTarget := a.cancelPendingPreviewForRename(d, path)
 		if m := a.serverFor(path); m != nil {
 			m.Close(d.uri)
 		}
@@ -119,7 +125,7 @@ func (a *App) renamed(old, dst string) {
 		}
 		delete(a.docs, path)
 		d.seq++
-		d.loading = false
+		a.finishDocLoading(d)
 		mediaChanged := isVideoPath(path) != isVideoPath(next)
 		a.closeDocumentVideos(path)
 		d.path, d.uri, d.name = next, uriOf(next), filepath.Base(next)
@@ -188,13 +194,19 @@ func (a *App) renamed(old, dst string) {
 				g.markdownPreview[next] = v
 			}
 		}
+		if pendingTarget {
+			a.releaseIfUnused(next)
+			if a.docs[next] != d {
+				continue
+			}
+		}
 		if d.buf == nil || mediaChanged && !d.buf.Modified() {
 			a.loadDoc(d)
 		} else {
 			if d.buf.Modified() {
 				a.cacheRecovery(d)
 			}
-			if m := a.serverFor(next); m != nil && a.cfg.IsTrusted(a.root) {
+			if m := a.serverFor(next); m != nil && a.workspaceTrusted() {
 				go a.openLanguageDocument(m, a.wsCtx, d, d.uri)
 			}
 		}
@@ -206,7 +218,7 @@ func (a *App) renamed(old, dst string) {
 	}
 	a.bookmarks.Renamed(old, dst)
 	a.refreshDir(filepath.Dir(old))
-	a.quick.files = nil
+	a.quick.files, a.quick.err = nil, nil
 	a.filter.forQuery = ""
 	a.revealInTree(dst)
 	a.refreshGit()

@@ -177,7 +177,7 @@ func (a *App) inspectorTarget() (*doc, *editor.State) {
 func (a *App) requestInspector(sub inspectorSubject) {
 	in := &a.inspector
 	m := a.serverFor(sub.path)
-	if m == nil || !a.cfg.IsTrusted(a.root) {
+	if m == nil || !a.workspaceTrusted() {
 		in.subject = sub
 		in.hasSubject = true
 		in.err = nil
@@ -275,9 +275,16 @@ func (a *App) refreshInspector() {
 // navigation.
 func (a *App) inspectorView(c *ui.Context) {
 	in := &a.inspector
-	ui.Column(c).Fill().Background(colors(c).Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(colors(c).Separator).Children(func() {
+	pane := ui.Column(c).Fill().Background(colors(c).Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(colors(c).Separator)
+	_, over := ui.DragOver[*navigatorDrag](pane)
+	if drag, ok := ui.Drop[*navigatorDrag](pane); ok {
+		a.moveNavigatorRight(drag.navigator)
+	}
+	pane.Children(func() {
 		a.inspectorTabs(c)
 		switch a.inspectorTab() {
+		case inspectorNavigatorTab:
+			a.navigatorContent(c, a.rightNavigator)
 		case "file":
 			a.inspectorFilePage(c)
 		case "history":
@@ -288,6 +295,10 @@ func (a *App) inspectorView(c *ui.Context) {
 				ui.Box(c).FillWidth().Height(1).Background(c.Theme().Accent).Shrink(0)
 			}
 			a.inspectorBody(c)
+		}
+		if over {
+			ui.Box(c).Absolute().Left(3).Right(3).Top(3).Bottom(3).
+				Background(colors(c).DropZone).Border(2, c.Theme().Accent).Radius(6).PassThrough()
 		}
 	})
 }
@@ -356,14 +367,14 @@ func inspectorSymbolKind(a *App) int {
 func (a *App) inspectorBody(c *ui.Context) {
 	in := &a.inspector
 	switch {
-	case !a.cfg.IsTrusted(a.root):
+	case !a.workspaceTrusted():
 		// Symbol help needs the servers; the editor's banner already
 		// explains what they may do, so the pane carries only the decision
 		// and its button rather than repeating the detail.
 		ui.Column(c).FillWidth().Gap(8).Padding(10, 12).Children(func() {
-			ui.Text(c, locales.TrustBannerLead(filepath.Base(a.root))).FontSize(12).FontWeight(600).FillWidth()
+			ui.Text(c, a.trustBannerLead()).FontSize(12).FontWeight(600).FillWidth()
 			ui.Row(c).Gap(8).Children(func() {
-				ui.Button(c, locales.TrustFolder()).OnClick(a.trust)
+				ui.Button(c, a.trustButtonLabel()).OnClick(a.trust)
 				ui.Button(c, locales.NotNow()).OnClick(func() { a.trustAsk, a.afterTrust = false, nil; a.trustDismissed = true })
 			})
 		})
@@ -496,12 +507,7 @@ func inspectorSection(c *ui.Context, label string, children func()) {
 func (a *App) inspectorSourceRow(c *ui.Context) {
 	in := &a.inspector
 	t := in.declared
-	path := t.path
-	if rel, err := filepath.Rel(a.root, path); err == nil && a.root != "" {
-		path = rel
-	} else {
-		path = filepath.Base(path)
-	}
+	path := a.workspacePath(t.path)
 	line := fmt.Sprintf("%s:%d", filepath.ToSlash(path), t.pos.Line+1)
 	inspectorSection(c, quickHelpText("quickHelpDeclaredIn"), func() {
 		row := ui.ButtonBase(c).Label(line).Tooltip(t.path).FillWidth().Padding(7, 10)
@@ -550,7 +556,7 @@ func (a *App) inspectorActions(c *ui.Context) {
 					ui.Box(c).FillWidth().Height(1).Background(colors(c).Hairline)
 				})
 			}
-			row := ui.ButtonBase(c).Label(act.label).Tooltip(act.label).FillWidth().Padding(7, 10)
+			row := ui.ButtonBase(c).Label(act.label).FillWidth().Padding(7, 10)
 			if row.Hovered() {
 				row.Background(colors(c).Pill)
 			}
@@ -584,7 +590,7 @@ func (a *App) inspectorAction(kind string) {
 		pos := st.Buffer.Pos(min(offset, st.Buffer.Len()))
 		st.GoTo(pos)
 	}
-	a.focus = g
+	a.observeFocusedGroup(g)
 	switch kind {
 	case "callers":
 		a.findUsagesAt(true, ui.Point{}, false)

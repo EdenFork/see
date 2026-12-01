@@ -103,18 +103,45 @@ func CreateBranch(ctx context.Context, root, name string) error {
 	return err
 }
 
+// DeleteBranch deletes a local branch, as the user confirmed its commits
+// may be lost.
+func DeleteBranch(ctx context.Context, root, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("a branch needs a name")
+	}
+	if _, err := Command(ctx, root, "check-ref-format", "--branch", name); err != nil {
+		return errors.New("“" + name + "” is not a valid branch name")
+	}
+	_, err := Command(ctx, root, "branch", "-D", "--", name)
+	return err
+}
+
+// DeleteRemoteBranch deletes a branch on a remote, which removes it for
+// everyone using that remote. The name is checked as a full ref, so a
+// branch that starts with a dash cannot become a push option.
+func DeleteRemoteBranch(ctx context.Context, root, remote, branch string) error {
+	if strings.TrimSpace(remote) == "" || strings.TrimSpace(branch) == "" {
+		return errors.New("a remote and a branch are needed")
+	}
+	if _, err := Command(ctx, root, "check-ref-format", "refs/heads/"+branch); err != nil {
+		return errors.New("“" + branch + "” is not a valid branch name")
+	}
+	_, err := Command(ctx, root, "push", "--delete", "--", remote, branch)
+	return err
+}
+
 // Commit is a commit of the history, and where the graph draws it.
 type Commit struct {
-	Hash, Short    string
-	Parents        []string
-	Author, Email  string
-	Date           time.Time
-	Refs           []string // branch and tag names pointing at it, HEAD's first
-	Subject        string
-	CoAuthors      []Person // from its Co-authored-by trailers, each once
-	Lane           int      // the column of its dot
-	Before, After  []string // the lanes' commits above and below its dot, "" for none
-	MergeFromLanes []int    // the lanes that end in it, besides its own
+	Hash, Short   string
+	Parents       []string
+	Author, Email string
+	Date          time.Time
+	Refs          []string // branch and tag names pointing at it, HEAD's first
+	Tags          []string // the tag names at it, in Refs too
+	Subject       string
+	CoAuthors     []Person // from its Co-authored-by trailers, each once
+	Lane          int      // the column of its dot
+	Before, After []string // the lanes' commits above and below its dot, "" for none
 }
 
 // logFormat is the log line Log and ReadCommit read: the fields of a
@@ -221,8 +248,12 @@ func ParseLog(out []byte) []Commit {
 			case ref == "HEAD":
 				c.Refs = append([]string{"HEAD"}, c.Refs...)
 			case strings.HasSuffix(ref, "/HEAD"):
+			case strings.HasPrefix(ref, "tag: "):
+				tag := strings.TrimPrefix(ref, "tag: ")
+				c.Refs = append(c.Refs, tag)
+				c.Tags = append(c.Tags, tag)
 			default:
-				c.Refs = append(c.Refs, strings.TrimPrefix(ref, "tag: "))
+				c.Refs = append(c.Refs, ref)
 			}
 		}
 		if len(f) > 8 {
@@ -262,44 +293,67 @@ func ParseCoAuthors(values []string, author string) []Person {
 // for it, its first parent goes on in that lane, and its other parents in
 // lanes of their own. lanes are those the commits before them left, nil
 // at the start, and the result is what they leave for the commits after.
+//
+// Three invariants the graph draws by, and every row keeps:
+//   - a hash waits in at most one lane, so a line never forks into two
+//     identical strands;
+//   - a lane's hash either ends at this row's dot or is still waiting in
+//     the same lane below it;
+//   - every parent waits in exactly one lane below its child, so the
+//     line leaving the dot has somewhere to land.
 func Graph(commits []Commit, lanes []string) []string {
 	lanes = slices.Clone(lanes)
 	for i := range commits {
 		c := &commits[i]
 		c.Before = slices.Clone(lanes)
-		c.Lane = slices.Index(lanes, c.Hash)
-		if c.Lane < 0 {
-			c.Lane = slices.Index(lanes, "")
-			if c.Lane < 0 {
-				c.Lane = len(lanes)
-				lanes = append(lanes, "")
-			}
-		}
-		c.MergeFromLanes = nil
+		c.Lane = commitLane(lanes, c.Hash)
 		for j, h := range lanes {
 			if h == c.Hash && j != c.Lane {
-				c.MergeFromLanes = append(c.MergeFromLanes, j)
 				lanes[j] = ""
 			}
 		}
+		for len(lanes) <= c.Lane {
+			lanes = append(lanes, "")
+		}
 		lanes[c.Lane] = ""
-		if len(c.Parents) > 0 {
-			lanes[c.Lane] = c.Parents[0]
-		}
-		for _, p := range c.Parents[min(1, len(c.Parents)):] {
-			if slices.Contains(lanes, p) {
-				continue
-			}
-			if j := slices.Index(lanes, ""); j >= 0 {
-				lanes[j] = p
-			} else {
-				lanes = append(lanes, p)
-			}
-		}
-		for len(lanes) > 0 && lanes[len(lanes)-1] == "" {
-			lanes = lanes[:len(lanes)-1]
-		}
+		lanes = placeParents(lanes, c.Lane, c.Parents)
 		c.After = slices.Clone(lanes)
+	}
+	return lanes
+}
+
+// commitLane is where a commit's dot goes: the lane already waiting for
+// it, else the first free lane, else a new one at the end.
+func commitLane(lanes []string, hash string) int {
+	if i := slices.Index(lanes, hash); i >= 0 {
+		return i
+	}
+	if i := slices.Index(lanes, ""); i >= 0 {
+		return i
+	}
+	return len(lanes)
+}
+
+// placeParents leaves the lanes waiting below a row. A parent already
+// waiting in another lane is reused there rather than copied into this
+// commit's lane: a copy would draw a second line into the dot from a
+// lane that has no line above it. The rest take the first free lanes.
+func placeParents(lanes []string, lane int, parents []string) []string {
+	if len(parents) > 0 && !slices.Contains(lanes, parents[0]) {
+		lanes[lane] = parents[0]
+	}
+	for _, p := range parents[min(1, len(parents)):] {
+		if slices.Contains(lanes, p) {
+			continue
+		}
+		if j := slices.Index(lanes, ""); j >= 0 {
+			lanes[j] = p
+		} else {
+			lanes = append(lanes, p)
+		}
+	}
+	for len(lanes) > 0 && lanes[len(lanes)-1] == "" {
+		lanes = lanes[:len(lanes)-1]
 	}
 	return lanes
 }
@@ -361,11 +415,21 @@ type FileStat struct {
 	Commit string
 }
 
+// CommitSignature is the key a commit was signed with, as %GK names
+// it. Key is empty for a commit without a signature, and reading it
+// does not verify the signature or need the public key.
+type CommitSignature struct {
+	Key string
+}
+
+func (s CommitSignature) Present() bool { return s.Key != "" }
+
 // CommitDetails is what Show tells of a commit beyond its log line.
 type CommitDetails struct {
 	Body                     string
 	Committer, CommitterMail string
 	CommitDate               time.Time
+	Signature                CommitSignature
 	Files                    []FileStat
 }
 
@@ -373,13 +437,14 @@ type CommitDetails struct {
 // first parent.
 func Show(ctx context.Context, root, hash string) (CommitDetails, error) {
 	var d CommitDetails
-	out, err := Command(ctx, root, "show", "-s", "--format=%cn%x00%ce%x00%ct%x00%B", hash)
+	out, err := Command(ctx, root, "show", "-s", "--format=%cn%x00%ce%x00%ct%x00%GK%x00%B", hash)
 	if err != nil {
 		return d, err
 	}
-	f := strings.SplitN(string(out), "\x00", 4)
-	if len(f) == 4 {
-		d.Committer, d.CommitterMail, d.Body = f[0], f[1], strings.TrimSpace(f[3])
+	f := strings.SplitN(string(out), "\x00", 5)
+	if len(f) == 5 {
+		d.Committer, d.CommitterMail, d.Body = f[0], f[1], strings.TrimSpace(f[4])
+		d.Signature = CommitSignature{Key: strings.TrimSpace(f[3])}
 		if sec, err := strconv.ParseInt(f[2], 10, 64); err == nil {
 			d.CommitDate = time.Unix(sec, 0)
 		}

@@ -23,31 +23,41 @@ import (
 const historyPage = 200
 
 type gitHistory struct {
-	commits   []git.Commit
-	lanes     []string // the lanes the commits read leave for the next page
-	lanesW    int      // the most lanes a row has, for the graph's width
-	all       bool     // every branch, not only HEAD's
-	path      string   // only commits that changed it, as the log's file scope
-	head      string   // HEAD when the history was read
-	loading   bool
-	done      bool // no commits are left to read
-	stale     bool // to be read again
-	err       string
-	seq       uint64
-	list      ui.ListState
-	total     int // how many commits the walk has, -1 while unknown
-	mainline  map[string]bool // commits the unpushed and incoming counts are of
-	unpushed  map[string]bool // HEAD's commits the branch it tracks has not
-	incoming  map[string]bool
+	commits  []git.Commit
+	lanes    []string // the lanes the commits read leave for the next page
+	lanesW   int      // the most lanes a row has, for the graph's width
+	all      bool     // every branch, not only HEAD's
+	path     string   // only commits that changed it, as the log's file scope
+	head     string   // HEAD when the history was read
+	loading  bool
+	done     bool // no commits are left to read
+	stale    bool // to be read again
+	err      string
+	seq      uint64
+	list     ui.ListState
+	total    int             // how many commits the walk has, -1 while unknown
+	mainline map[string]bool // commits the unpushed and incoming counts are of
+	unpushed map[string]bool // HEAD's commits the branch it tracks has not
+	incoming map[string]bool
 }
 
-// commitView is a commit open in an editor.
+// commitView is a commit's details, in a tab or under the log.
 type commitView struct {
-	commit  git.Commit
-	details git.CommitDetails
-	loading bool
-	err     string
-	scroll  ui.ScrollState
+	commit       git.Commit
+	details      git.CommitDetails
+	message      git.Message
+	files        []commitFile
+	filesLoaded  bool
+	filesLoading bool
+	shown        int
+	collapsed    map[string]bool
+	loading      bool
+	err          string
+	scroll       ui.ScrollState
+}
+
+func newCommitView(cm git.Commit) *commitView {
+	return &commitView{commit: cm, loading: true, shown: commitFilesAtOnce, collapsed: map[string]bool{}}
 }
 
 // commitTab and commitFileTab are the keys of a commit's tab and of the
@@ -134,20 +144,10 @@ func (a *App) gitChangesHeader(c *ui.Context) {
 	}
 	a.gitSectionHeader(c, locales.MsgChanges(), count, &a.git.changesClosed, func() {
 		a.branchDiffModePicker(c)
-		if a.git.changesClosed || a.git.branchDiffMode == compareBaseMode {
+		if a.git.branchDiffMode == compareBaseMode {
 			return
 		}
-		staged, unstaged := false, false
-		for _, ch := range a.git.changes {
-			staged = staged || gitChangeInSection(ch, true)
-			unstaged = unstaged || gitChangeInSection(ch, false)
-		}
-		if staged && glyphButton(c, icMinus, locales.MsgUnstageAllChanges(), locales.MsgUnstageAllChanges(), false, a.git.busy).Clicked() {
-			a.stageAllGitChanges(true)
-		}
-		if unstaged && glyphButton(c, icPlus, locales.MsgStageAllChanges(), locales.MsgStageAllChanges(), false, a.git.busy).Clicked() {
-			a.stageAllGitChanges(false)
-		}
+		a.gitChangesViewButton(c)
 		if len(a.git.changes) > 0 && glyphButton(c, icStash, locales.MsgStashChanges(), locales.MsgStashChanges()+"…", a.git.stashing, a.git.busy).Clicked() {
 			if a.git.stashing {
 				a.endStash()
@@ -174,9 +174,6 @@ func (a *App) gitChangesHeader(c *ui.Context) {
 func (a *App) gitHistoryHeader(c *ui.Context) {
 	h := &a.git.history
 	a.gitSectionHeader(c, locales.MsgHistory(), -1, &a.git.historyClosed, func() {
-		if a.git.historyClosed {
-			return
-		}
 		if h.loading {
 			ui.Spinner(c).FontSize(10)
 		}
@@ -210,39 +207,53 @@ func (a *App) gitSectionHeaderStyle(c *ui.Context, title string, count int, clos
 	if main {
 		height, inset = float32(gitSidebarMainHeaderHeight), float32(sidebarInset)
 	}
-	ui.Row(c.Key(title)).Shrink(0).FillWidth().Height(height).Padding(0, inset).Gap(2).AlignItems(ui.Center).Children(func() {
-		tip := "Hide " + title
-		if *closed {
-			tip = "Show " + title
+	a.gitDisclosureRow(c, title, title, count, closed, actions, height, inset, inset, main)
+}
+
+// gitDisclosureRow is a foldable section head: the whole width before its
+// actions toggles it, and the row, actions included, shows one hover, as
+// a source list's rows do.
+func (a *App) gitDisclosureRow(c *ui.Context, key, title string, count int, closed *bool, actions func(), height, start, end float32, main bool) {
+	ui.Row(c.Key(key)).Shrink(0).FillWidth().Height(height).PaddingStart(start).PaddingEnd(end).Children(func() {
+		row := ui.Row(c).FillWidth().Height(height).Gap(2).AlignItems(ui.Center).Radius(5)
+		if row.Hovered() {
+			row.Background(colors(c).Pill)
 		}
-		b := ui.ButtonBase(c).Label(title).Tooltip(tip).Padding(0, 4, 0, 0).Radius(4).Gap(gitSidebarColumnGap).
-			AlignItems(ui.Center).MinWidth(0).Shrink(1).KeepFocus()
-		if b.Hovered() {
-			b.Background(colors(c).Pill)
-		}
-		b.OnClick(func() {
-			*closed = !*closed
-			if closed == &a.git.historyClosed && !*closed {
-				a.syncHistory()
+		row.Children(func() {
+			// The title starts at the header's inset, as a tree row's does,
+			// and the button grows to the actions so the whole strip folds it.
+			b := ui.ButtonBase(c).Label(title).Expanded(!*closed).Height(height).Grow(1).MinWidth(0).
+				Padding(0, 4, 0, 0).Radius(5).Gap(gitSidebarColumnGap).AlignItems(ui.Center).Justify(ui.Start).KeepFocus()
+			if count >= 0 {
+				// The badge is drawn inside the button, whose label hides its
+				// text from assistive technology; the count is its description.
+				b.Description(fmt.Sprint(count))
 			}
-		})
-		turn := float32(90)
-		if *closed {
-			turn = 0
-		}
-		b.Children(func() {
-			ui.Box(c).Size(gitSidebarIconColumn, 12).Shrink(0).Center().Children(func() {
-				symbolIcon(c, icChevron, 9, colors(c).Dim).Rotate(turn)
+			b.OnClick(func() {
+				*closed = !*closed
+				if closed == &a.git.historyClosed && !*closed {
+					a.syncHistory()
+				}
 			})
-			if main {
-				gitSidebarMainLabel(c, title)
-			} else {
-				gitSidebarGroupLabel(c, title)
+			turn := float32(90)
+			if *closed {
+				turn = 0
 			}
-			gitSidebarCount(c, count)
+			b.Children(func() {
+				ui.Box(c).Size(gitSidebarIconColumn, 12).Shrink(0).Center().Children(func() {
+					symbolIcon(c, icChevron, 9, colors(c).Dim).Rotate(turn)
+				})
+				if main {
+					gitSidebarMainLabel(c, title)
+				} else {
+					gitSidebarGroupLabel(c, title)
+				}
+				gitSidebarCount(c, count)
+			})
+			if actions != nil {
+				actions()
+			}
 		})
-		ui.Box(c).Grow(1).MinWidth(0).Shrink(1)
-		actions()
 	})
 }
 
@@ -302,15 +313,8 @@ func (a *App) historyRow(c *ui.Context, i int) {
 	mainline := h.mainline == nil || h.mainline[cm.Hash]
 	unpushed := mainline && h.unpushed[cm.Hash]
 	incoming := mainline && h.incoming[cm.Hash]
-	tip := cm.Short + " " + cm.Subject
-	if unpushed {
-		tip += "\n\nNot pushed yet"
-	}
-	if incoming {
-		tip += "\n\n" + logText("gitIncomingCommit")
-	}
 	row := ui.Row(c.Key(cm.Hash)).FillWidth().Height(historyRowHeight).Padding(0, 8, 0, 0).Gap(historyGap).AlignItems(ui.Center).Radius(6).
-		Label(cm.Subject).Tooltip(tip)
+		Label(cm.Subject)
 	// A light selection, for the graph to show through.
 	switch {
 	case open:
@@ -336,12 +340,12 @@ func (a *App) historyRow(c *ui.Context, i int) {
 		a.commitAvatars(c, cm, avatarSize)
 		ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
 			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, cm.Subject).FontSize(12).Bold().SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				commitSubject(c, cm.Subject, commitSubjectRow)
 				if unpushed {
-					ui.Text(c, "↑").FontSize(11).Bold().TextColor(c.Theme().Accent).Shrink(0)
+					ui.Text(c, "↑").FontSize(11).Bold().TextColor(c.Theme().Accent).Shrink(0).Tooltip(locales.MsgNotPushedYet())
 				}
 				if incoming {
-					ui.Text(c, "↓").FontSize(11).Bold().TextColor(c.Theme().Accent).Shrink(0)
+					ui.Text(c, "↓").FontSize(11).Bold().TextColor(c.Theme().Accent).Shrink(0).Tooltip(logText("gitIncomingCommit"))
 				}
 			})
 			ui.Text(c, a.commitByline(cm)).FontSize(11).TextColor(colors(c).Muted).SingleLine()
@@ -353,8 +357,9 @@ func (a *App) historyRow(c *ui.Context, i int) {
 // tags at it but the one checked out, when, and who.
 func (a *App) commitByline(cm git.Commit) string {
 	var parts []string
-	for _, ref := range cm.Refs {
-		if ref != "HEAD" && ref != a.git.branch {
+	shown, active := visibleCommitRefs(cm, a.git.branch)
+	for _, ref := range shown {
+		if ref != active {
 			parts = append(parts, ref)
 		}
 	}
@@ -380,17 +385,28 @@ func authors(cm git.Commit) string {
 func shortDate(t, now time.Time) string {
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	text := func(key string) string { return locales.Catalog.Format(i18n.Locale(), key, nil) }
 	switch {
 	case !t.Before(today):
 		return t.Format("15:04")
 	case !t.Before(today.AddDate(0, 0, -1)):
-		return "Yesterday"
+		return text("relativeYesterday")
 	case !t.Before(today.AddDate(0, 0, -6)):
-		return t.Format("Monday")
+		return text("relative" + t.Weekday().String())
 	case t.Year() == now.Year():
-		return t.Format("Jan 2")
+		return t.Format(text("relativeDateThisYear"))
 	}
-	return t.Format("2006/1/2")
+	return t.Format(text("relativeDateWithYear"))
+}
+
+// fullDate is a commit's date and weekday in full, in the app's language.
+func fullDate(t time.Time) string {
+	text := func(key string) string { return locales.Catalog.Format(i18n.Locale(), key, nil) }
+	return locales.Catalog.Format(i18n.Locale(), "relativeFullDate", map[string]any{
+		"weekday": text("relative" + t.Weekday().String()),
+		"date":    t.Format(text("relativeDateWithYear")),
+		"time":    t.Format("15:04"),
+	})
 }
 
 // refBadge is a branch or tag pointing at a commit.
@@ -411,26 +427,31 @@ func drawGraphRow(p *ui.Painter, r ui.Rect, cm git.Commit) {
 	drawGraphRowLanes(p, r, cm, graphMaxLanes)
 }
 
-func drawGraphRowLanes(p *ui.Painter, r ui.Rect, cm git.Commit, laneLimit int) {
+// graphSegment is one piece of a lane in a row: a vertical line when
+// both ends share a lane, a curve when the line moves between lanes.
+// Separating the geometry from the painter makes the topology testable.
+type graphSegment struct {
+	x0, y0, x1, y1 float32
+	color          ui.Color
+}
+
+// graphRowSegments is every line the row draws before its dot: the
+// lanes arriving above, passing through or ending at the dot, and the
+// lanes the commit's parents leave below it.
+func graphRowSegments(r ui.Rect, cm git.Commit, laneLimit int) []graphSegment {
 	mid := r.Y + r.H/2
 	x := func(lane int) float32 { return r.X + graphX(min(lane, laneLimit-1)) }
-	curve := func(x0, y0, x1, y1 float32, color ui.Color) {
-		var path ui.Path
-		if x0 == x1 {
-			path.MoveTo(x0, y0).LineTo(x1, y1)
-		} else {
-			m := (y0 + y1) / 2
-			path.MoveTo(x0, y0).CubeTo(x0, m, x1, m, x1, y1)
-		}
-		p.StrokePath(&path, 1.5, color)
+	var segs []graphSegment
+	add := func(x0, y0, x1, y1 float32, color ui.Color) {
+		segs = append(segs, graphSegment{x0, y0, x1, y1, color})
 	}
 	for i, hash := range cm.Before {
 		switch {
 		case hash == "":
 		case hash != cm.Hash:
-			curve(x(i), r.Y, x(i), r.Y+r.H, laneColor(i)) // passing by
+			add(x(i), r.Y, x(i), r.Y+r.H, laneColor(i)) // passing by
 		default:
-			curve(x(i), r.Y, x(cm.Lane), mid, laneColor(i)) // ending here
+			add(x(i), r.Y, x(cm.Lane), mid, laneColor(i)) // ending here
 		}
 	}
 	for _, parent := range cm.Parents {
@@ -440,10 +461,30 @@ func drawGraphRowLanes(p *ui.Painter, r ui.Rect, cm git.Commit, laneLimit int) {
 				if j == cm.Lane {
 					color = laneColor(cm.Lane)
 				}
-				curve(x(cm.Lane), mid, x(j), r.Y+r.H, color)
+				add(x(cm.Lane), mid, x(j), r.Y+r.H, color)
 				break
 			}
 		}
+	}
+	return segs
+}
+
+func strokeGraphSegment(p *ui.Painter, s graphSegment) {
+	var path ui.Path
+	if s.x0 == s.x1 {
+		path.MoveTo(s.x0, s.y0).LineTo(s.x1, s.y1)
+	} else {
+		m := (s.y0 + s.y1) / 2
+		path.MoveTo(s.x0, s.y0).CubeTo(s.x0, m, s.x1, m, s.x1, s.y1)
+	}
+	p.StrokePath(&path, 1.5, s.color)
+}
+
+func drawGraphRowLanes(p *ui.Painter, r ui.Rect, cm git.Commit, laneLimit int) {
+	mid := r.Y + r.H/2
+	x := func(lane int) float32 { return r.X + graphX(min(lane, laneLimit-1)) }
+	for _, s := range graphRowSegments(r, cm, laneLimit) {
+		strokeGraphSegment(p, s)
 	}
 	color := laneColor(cm.Lane)
 	var dot ui.Path
@@ -473,7 +514,7 @@ func (a *App) openCommit(cm git.Commit) {
 		a.activateIn(g, key)
 		return
 	}
-	v := &commitView{commit: cm, loading: true}
+	v := newCommitView(cm)
 	g.diffs[key] = &gitDiffTab{name: cm.Subject, rev: cm.Short, hash: cm.Hash, commit: v}
 	// One commit at a time takes the preview tab, as files do.
 	if old := g.preview; old != "" && old != key && strings.HasPrefix(old, diffTabPrefix+"commit:") {
@@ -483,17 +524,53 @@ func (a *App) openCommit(cm git.Commit) {
 	g.preview = key
 	a.activateIn(g, key)
 	a.term.maximized = false
+	a.loadCommitView(v)
+}
+
+// loadCommitView reads a commit's message and files into v.
+func (a *App) loadCommitView(v *commitView) { a.loadCommitViewWhen(v, nil) }
+
+// loadCommitViewWhen is loadCommitView for a view still current when
+// valid says so, as the log's chosen commit is while it stays chosen.
+func (a *App) loadCommitViewWhen(v *commitView, valid func() bool) {
+	cm := v.commit
+	v.loading, v.err = true, ""
+	v.filesLoaded, v.filesLoading = false, false
 	gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.wsCtx, a.git.root
 	go func() {
-		d, err := git.Show(ctx, root, cm.Hash)
+		d, msg, files, err := a.readCommitDetails(ctx, root, cm.Hash, cm.Email)
 		a.post.Post(func() {
 			if a.gen != gen || a.git.scopeSeq != scopeSeq {
 				return
 			}
-			v.loading, v.details = false, d
+			if valid != nil && !valid() {
+				return
+			}
+			v.loading, v.details, v.message, v.files = false, d, msg, files
+			v.filesLoaded = err == nil
 			if err != nil {
 				v.err = gitErrLine(err)
 			}
+		})
+	}()
+}
+
+// loadCommitFilesView reads a commit's diffs after its summary, as a
+// restored tab does when it first shows.
+func (a *App) loadCommitFilesView(v *commitView) {
+	if v.filesLoaded || v.filesLoading {
+		return
+	}
+	v.filesLoading = true
+	cm, d := v.commit, v.details
+	gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.wsCtx, a.git.root
+	go func() {
+		files := a.readCommitFiles(ctx, root, cm.Hash, d)
+		a.post.Post(func() {
+			if a.gen != gen || a.git.scopeSeq != scopeSeq {
+				return
+			}
+			v.files, v.filesLoaded, v.filesLoading = files, true, false
 		})
 	}()
 }
@@ -517,10 +594,10 @@ func (a *App) openCommitFile(g *group, cm git.Commit, f git.FileStat) {
 			}
 			switch {
 			case err != nil:
-				a.note(locales.MsgGitDiff()+gitErrLine(err), true)
+				a.fail(locales.MsgGitDiff() + gitErrLine(err))
 				return
 			case parseErr != nil || len(patches) == 0 || patches[0].Binary:
-				a.note(locales.MsgNoTextDiffAvailableFor()+f.Path, true)
+				a.fail(locales.MsgNoTextDiffAvailableFor() + f.Path)
 				return
 			}
 			v := a.newGitDiffTab(patches[0], f.Path, false)
@@ -587,169 +664,10 @@ func indexOf(s []string, v string) int {
 // commitContent is a commit's tab: its message, who made it and when,
 // and the files it changed.
 func (a *App) commitContent(c *ui.Context, g *group, v *commitView) {
-	cm, d := v.commit, v.details
+	cm := v.commit
 	ui.Scroll(c.Key(cm.Hash)).Grow(1).FillWidth().TrackScroll(&v.scroll).Children(func() {
 		ui.Column(c).FillWidth().Padding(20, 24).Gap(14).Children(func() {
-			ui.Text(c, cm.Subject).FontSize(18).Bold().Selectable()
-			when := cm.Date.Format("Monday, January 2, 2006 at 15:04")
-			if d.Committer != "" && d.Committer != cm.Author {
-				when += " · committed by " + d.Committer
-			}
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				a.personLine(c, git.Person{Name: cm.Author, Email: cm.Email}, "", when)
-				for _, p := range cm.CoAuthors {
-					a.personLine(c.Key(p.Email), p, locales.MsgCoAuthor(), p.Email)
-				}
-			})
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, cm.Hash).FontSize(12).TextColor(colors(c).Muted).Selectable()
-				if glyphButton(c, icCopy, locales.MsgCopyCommitHash(), locales.MsgCopyCommitHash(), false, false).Clicked() {
-					c.Services().WriteClipboard(cm.Hash)
-					a.note(locales.MsgCopied()+cm.Short+".", false)
-				}
-				for _, ref := range cm.Refs {
-					if ref != "HEAD" {
-						refBadge(c, ref, ref == a.git.branch)
-					}
-				}
-				if link := a.commitLink(cm.Hash); link != "" {
-					ui.Box(c).Grow(1)
-					host := hostName(a.git.web)
-					if ui.Button(c, locales.Catalog.Format(i18n.Locale(), "editorContextOpenOnHost", map[string]any{"host": host})).FontSize(12).Tooltip(link).Clicked() {
-						c.Services().OpenURL(link)
-					}
-				}
-			})
-			if len(cm.Parents) > 0 {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					label := "Parent"
-					if len(cm.Parents) > 1 {
-						label = "Parents"
-					}
-					ui.Text(c, label).FontSize(12).TextColor(colors(c).Muted)
-					for _, parent := range cm.Parents {
-						short := parent[:min(len(parent), len(cm.Short))]
-						link := ui.ButtonBase(c.Key(parent)).Label(locales.MsgOpenParent() + short).Cursor(ui.CursorPointer)
-						link.Children(func() { ui.Text(c, short).FontSize(12).TextColor(c.Theme().Accent) })
-						if link.Clicked() {
-							if pc, ok := a.historyCommit(parent); ok {
-								a.openCommit(pc)
-							} else {
-								a.note(locales.MsgThatCommitIsFurtherBackThanTheHistory(), false)
-							}
-						}
-					}
-				})
-			}
-			if body := messageBody(d.Body, cm.Subject); body != "" {
-				ui.Text(c, body).FontSize(13).Selectable().FillWidth()
-			}
-			ui.Box(c).Height(1).FillWidth().Background(colors(c).Separator)
-			switch {
-			case v.loading:
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Spinner(c)
-					ui.Text(c, locales.MsgReadingTheCommit()).FontSize(12).TextColor(colors(c).Muted)
-				})
-			case v.err != "":
-				ui.Text(c, v.err).FontSize(12).TextColor(colors(c).Err)
-			default:
-				a.commitFiles(c, g, v)
-			}
+			a.commitDetailContent(c, g, v, false)
 		})
 	})
-}
-
-// commitFiles lists a commit's files, with the lines each added and
-// deleted; a click opens the file's diff.
-func (a *App) commitFiles(c *ui.Context, g *group, v *commitView) {
-	files := v.details.Files
-	added, deleted := 0, 0
-	for _, f := range files {
-		added += max(f.Added, 0)
-		deleted += max(f.Deleted, 0)
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, locales.MsgDFileSChanged(len(files))).FontSize(13).Bold()
-		ui.Text(c, fmt.Sprintf("+%d", added)).FontSize(12).TextColor(a.gitStatusColor('A'))
-		ui.Text(c, fmt.Sprintf("−%d", deleted)).FontSize(12).TextColor(a.gitStatusColor('D'))
-	})
-	ui.Column(c).FillWidth().Gap(1).Children(func() {
-		for _, f := range files {
-			key := commitFileTab(fileCommit(v.commit, f), f.Path)
-			row := ui.Row(c.Key(key)).FillWidth().Padding(5, 8).Gap(8).Radius(6).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Label(f.Path).Tooltip(f.Path)
-			if g.has(key) {
-				row.Background(colors(c).SelectedRow)
-			} else if row.Hovered() {
-				row.Background(colors(c).Pill)
-			}
-			row.OnClick(func() { a.openCommitFile(g, v.commit, f) })
-			row.Children(func() {
-				fileIcon(c, filepath.Base(f.Path), 15)
-				ui.Text(c, filepath.Base(f.Path)).FontSize(12).SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(0)
-				dir := filepath.Dir(f.Path)
-				if f.OldPath != "" {
-					dir = f.OldPath + " →"
-				}
-				if dir != "." {
-					ui.Text(c, filepath.ToSlash(dir)).FontSize(11).TextColor(colors(c).Dim).SingleLine().Shrink(1)
-				}
-				ui.Box(c).Grow(1)
-				if f.Added < 0 {
-					ui.Text(c, locales.MsgBinary()).FontSize(11).TextColor(colors(c).Muted)
-					return
-				}
-				ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(11).TextColor(a.gitStatusColor('A'))
-				ui.Text(c, fmt.Sprintf("−%d", f.Deleted)).FontSize(11).TextColor(a.gitStatusColor('D'))
-				statBar(c, f.Added, f.Deleted, a.gitStatusColor('A'), a.gitStatusColor('D'), colors(c).Pill)
-			})
-		}
-	})
-}
-
-// statBar is GitHub's five squares: how much of a file's change was
-// added and how much deleted.
-func statBar(c *ui.Context, added, deleted int, add, del, none ui.Color) {
-	const n = 5
-	total := added + deleted
-	greens := 0
-	if total > 0 {
-		filled := min(n, max(1, total*n/max(total, 20)))
-		greens = (added*filled + total/2) / total
-		ui.Row(c).Gap(1).Shrink(0).Children(func() {
-			for i := range n {
-				color := none
-				switch {
-				case i < greens:
-					color = add
-				case i < filled:
-					color = del
-				}
-				ui.Box(c).Size(7, 7).Radius(1.5).Background(color)
-			}
-		})
-	}
-}
-
-// historyCommit is a commit of the history read, by hash.
-func (a *App) historyCommit(hash string) (git.Commit, bool) {
-	for _, cm := range a.git.history.commits {
-		if cm.Hash == hash {
-			return cm, true
-		}
-	}
-	return git.Commit{}, false
-}
-
-// messageBody is a commit message without its subject, nor the
-// Co-authored-by trailers its people show above.
-func messageBody(message, subject string) string {
-	var keep []string
-	for line := range strings.SplitSeq(strings.TrimPrefix(message, subject), "\n") {
-		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "co-authored-by:") {
-			keep = append(keep, line)
-		}
-	}
-	return strings.TrimSpace(strings.Join(keep, "\n"))
 }

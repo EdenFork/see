@@ -2,6 +2,90 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.3.14.eden
+
+- 在「设置 → Beta 功能」中开启「多根工作区」后，可以打开 VS Code 的 `.code-workspace` 文件。导航器会在每个根目录内应用逐行正则隐藏规则和工作区排除设置。
+- macOS 支持将多个项目窗口合并为原生标签页。导航视图可以拖到右侧检查器，下次打开工作区时会恢复位置。
+- 在工具栏或按 `Cmd+Shift+L` 打开 Git 日志。修复合并历史中的重复轨道，工作区改动支持在目录树与平铺列表之间切换。
+- 终端默认沿用原面板，可在「设置 → Beta 功能」中开启带标签页和分屏的「新终端面板」。修复终端内 Esc 和行首、行尾编辑快捷键的传递。
+- 十六进制视图支持分段读取、搜索和复制大文件。保存时会检测磁盘上的并发改动，避免覆盖其他程序刚写入的内容。
+
+## 0.3.14
+
+### Changed
+
+- Restore the previous bottom terminal panel as the default, with terminal rows and actions in the right strip; the rebuilt tabbed terminal panel remains available after enabling New Terminal Panel in Settings → Beta Features.
+
+### Fixed
+
+- Keep a navigator moved into the right Inspector pane available as its own tab, preserve it across sessions, and move it back when its primary sidebar tab is chosen.
+- Remove the repeated terminal title and extra bordered card around a single terminal in the experimental terminal panel.
+- Return keyboard focus to the project outline after committing or cancelling an inline rename, so arrow keys keep moving file selection.
+
+## 0.3.13
+
+### Added
+
+- Rebuild panel terminals as tabs and split cards, with drag reordering, renaming, context menus, busy and attention indicators, split right/down, zoom, directional focus, numbered tab switching, clear, close, and restored layouts.
+- Drag navigator views such as Outline from the left sidebar into the right Quick Help/Inspector pane, including onto the Inspector button while the pane is closed; moved views persist in the workspace session.
+- Browse large files in hexadecimal through lazily loaded windows, including files too large for the editor, with search and copying of selected bytes.
+- Delete local branches, tags, and remote branches from the Git sidebar, and discard every unstaged change under a folder after confirmation.
+
+### Changed
+
+- Show success and informational events in self-dismissing toasts while errors stay in a persistent banner with counts, dismissal, and recovery actions such as Retry or Review; server and watching states remain in the toolbar.
+- Reorganize Git working-copy sections with consistent typography, independently collapsible staged, unstaged, and conflicted groups, repository grouping, and modal confirmation for destructive actions.
+- Write editor saves, search edits, language-server file edits, and configuration changes through atomic staging so failures do not publish partial files.
+- Open Quickly now says when the file listing reached its cap instead of implying the list is complete.
+
+### Fixed
+
+- Keep the project navigator still when the revealed file is already visible instead of centering it on every file switch.
+- Keep keyboard focus in the project navigator after preview clicks so arrows and Enter renaming keep working, and make rename and new-entry input text readable on selected rows.
+- Canonicalize file identity across case, Unicode spelling, watcher, diagnostic, session-restore, and language-server boundaries so one physical file no longer splits into duplicate tabs; confined workspace paths reject volume escapes and unsafe trailing-dot or trailing-space components.
+- Detect file changes while saving with content-strength conditional publishes, preventing a same-size, same-timestamp replacement from being silently overwritten while still allowing identical rewrites.
+- Preserve broken or newer configuration files with timestamped backups, keep unknown keys on write-back, and surface configuration problems instead of silently resetting them.
+- Redact configured secrets from external tool and language-server stderr before logs are trimmed, classify denied workspace executables, and recover language servers from crash loops with explicit restart affordances.
+- Apply language-server code actions only when the document still matches the version for which the edit was computed.
+- Keep search results fresh when file listings change mid-scan, stop retry loops after scan failures, and verify local-history snapshot digests before their contents can be restored.
+- Prevent hex view refreshes from wedging lazy pages, avoid reading oversized Markdown link targets into memory only to reject them, and keep copy and search consistent when files change mid-read.
+
+## 0.3.12
+
+### Added
+
+- Open and edit VS Code `.code-workspace` files with multiple folders after enabling Multi-root Workspaces in Settings → Beta Features; root names, exclusions, search, language servers, Git repositories, watchers, and restored sessions follow each workspace folder.
+- Manage unfinished features in Settings → Beta Features, including experimental Sidebar Vibrancy with a choice of system materials.
+
+### Changed
+
+- Show the same commit subject, body, co-authors, hash, refs, signature key, and file diffs in commit tabs and Git Log, with folding and the whitespace preference in both places.
+- Fit Git Log columns to their content, keeping long branch names, authors, hashes, and timestamps readable.
+
+### Fixed
+
+- Keep editor groups opaque over the window material, so split editors do not show the desktop or windows behind them.
+
+## 0.3.11
+
+### Added
+
+- Discover nested Git repositories in immediate child folders when enabled; Changes can group their files with repository-scoped diffs, staging, discarding, and commit composers while Files and Search stay rooted at the workspace.
+- Switch working-copy changes between a collapsible folder tree and a flat list, with section-level stage, unstage, and confirmed discard actions.
+- Merge project windows into native macOS window tabs with Window → Merge All Windows while keeping each project's editor state separate.
+- Choose whether full-file diffs fold unchanged lines, from the diff toolbar or General settings.
+
+### Changed
+
+- Resize Call Hierarchy's source preview and call list with a draggable divider.
+- Use the desktop portal file chooser on Linux when available, while preserving explicit `GTK_USE_PORTAL` settings.
+
+### Fixed
+
+- Keep the current Jump Bar symbol visible on deep paths; collapsed crumbs move into an overflow menu in narrow panes.
+- Replace transient previews without loading flashes or layout jumps, keeping the outgoing preview visible until its replacement is ready.
+- Remove mixed-language and untranslated copy across the Git sidebar, commit views, dates, link actions, empty states, and tab commands.
+
 ## 0.3.10.eden
 
 - 从本版起，See 会在 EdenFork/see 检查更新，手动检查和后台检查使用同一份已签名的 macOS arm64 更新包。使用 0.3.9.eden 的用户请先手动下载安装本版。

@@ -39,27 +39,25 @@ func (a *App) gitConflictTabKey(root, path string) string {
 	return conflictTab(path)
 }
 
-func (a *App) gitConflictRow(c *ui.Context, ch git.Change) {
-	a.gitConflictRowIn(c, a.git.root, nil, ch)
-}
-
-func (a *App) gitConflictRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, ch git.Change) {
+func (a *App) gitConflictRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, ch git.Change, depth int, name string, showPath bool) {
 	label := fmt.Sprintf(gitConflictText("gitResolveFile"), ch.Path)
 	tabKey := a.gitConflictTabKey(root, ch.Path)
-	row := ui.ButtonBase(c.Key(tabKey)).Label(label).Tooltip(label).
-		FillWidth().Height(gitSidebarRowHeight).Padding(0, sidebarInset+gitSidebarTreeIndent).Radius(4)
+	row := ui.ButtonBase(c.Key(tabKey)).Label(label).
+		FillWidth().Height(gitSidebarRowHeight).
+		PaddingStart(treeInset(gitChangesInset, depth)).Radius(4)
 	if a.focus.active == tabKey {
 		row.Background(colors(c).SelectedRow)
 	} else if row.Hovered() {
 		row.Background(colors(c).Pill)
 	}
 	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			fileIcon(c, filepath.Base(ch.Path), 15)
-			ui.Text(c, filepath.Base(ch.Path)).FontSize(gitSidebarRowLabelSize).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			if dir := filepath.Dir(ch.Path); dir != "." {
-				ui.Text(c, filepath.ToSlash(dir)).FontSize(10).TextColor(colors(c).Muted).
-					SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(1)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+			if showPath {
+				fileIcon(c, name, 15)
+				gitFileNameAndPath(c, ch.Path, "", gitSidebarRowLabelSize)
+			} else {
+				treeArrowSpace(c)
+				treeLabel(c, treeLabelOptions{Name: name, IconSize: 15, FontSize: gitSidebarRowLabelSize})
 			}
 			ui.Box(c).Grow(1)
 			ui.Text(c, "!").FontSize(11).FontWeight(600).TextColor(a.gitStatusColor('!')).Padding(0, 3).Shrink(0)
@@ -186,7 +184,7 @@ func (a *App) saveGitConflict(v *gitDiffTab) {
 	ctx, gen, scopeSeq := a.wsCtx, a.gen, a.git.scopeSeq
 	path := workspace.DocPath(a.root, a.realRoot, filepath.Join(root, filepath.FromSlash(v.name)))
 	if d := a.docs[path]; d != nil && (d.saving || d.buf != nil && d.buf.Modified()) {
-		a.note(locales.MsgSaveOrCloseTheFileSUnsavedEdits(), true)
+		a.fail(locales.MsgSaveOrCloseTheFileSUnsavedEdits())
 		return
 	}
 	if groupScoped {
@@ -228,7 +226,7 @@ func (a *App) saveGitConflict(v *gitDiffTab) {
 				} else {
 					a.git.diffSeq++
 				}
-				a.note(gitConflictText("gitConflictStaged"), false)
+				a.flash(gitConflictText("gitConflictStaged"))
 			}
 			if d := a.docs[path]; d != nil {
 				a.reloadDoc(d)
@@ -264,7 +262,7 @@ func (a *App) gitConflictContent(c *ui.Context, g *group, v *gitDiffTab) {
 	panel := ui.Column(c.Key(v)).Grow(1).FillWidth().MinHeight(0).Background(colors(c).Editor)
 	panel.Children(func() {
 		openFile := func() {
-			a.focus = g
+			a.setFocusedGroup(g)
 			a.openGitFileIn(a.gitDiffRoot(v), git.Change{Path: v.name})
 		}
 		switch {
@@ -307,7 +305,7 @@ func (a *App) gitConflictContent(c *ui.Context, g *group, v *gitDiffTab) {
 		}
 	})
 	if a.focusGroupTarget == nil && panel.FocusWithin() {
-		a.focus = g
+		a.observeFocusedGroup(g)
 	}
 }
 
@@ -383,7 +381,7 @@ func (a *App) gitConflictPane(c *ui.Context, title, label string, st *editor.Sta
 			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(tint)
 			ui.Text(c, title).FontSize(11).Bold().SingleLine()
 			if label != "" {
-				ui.Text(c, label).FontSize(11).TextColor(colors(c).Muted).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).Tooltip(label)
+				ui.Text(c, label).FontSize(11).TextColor(colors(c).Muted).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			}
 		})
 		if st != nil {

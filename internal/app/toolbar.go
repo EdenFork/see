@@ -91,10 +91,21 @@ func (a *App) toolbar(c *ui.Context, sidebarProgress float32, vibrant bool) {
 					a.splitActive(sideBottom)
 				}
 			})
+			logOn := a.focus != nil && a.focus.active == gitLogTab && a.focus.diffs[gitLogTab] != nil
+			logButton := glassToolbarButton(c, icGit, locales.MsgShowLog(),
+				locales.MsgShowTheLogInATab()+" ("+keyLabel("Cmd+Shift+", "L")+")", logOn).Disabled(a.git.root == "")
+			if logButton.Clicked() {
+				a.openGitLog()
+			}
 			if glassToolbarButton(c, icPanel, locales.Terminal(), commandLabel("terminal.toggle")+" ("+keyLabel("Cmd+Shift+", "Y")+")", a.term.open).Clicked() {
 				a.toggleTerminal()
 			}
-			if glassToolbarButton(c, icInspector, inspectorText("inspectorPane"), inspectorText("inspectorShowTip"), a.inspectorOpen()).Clicked() {
+			inspectorButton := glassToolbarButton(c, icInspector, inspectorText("inspectorPane"), inspectorText("inspectorShowTip"), a.inspectorOpen())
+			ui.DragOver[*navigatorDrag](inspectorButton)
+			if drag, ok := ui.Drop[*navigatorDrag](inspectorButton); ok {
+				a.moveNavigatorRight(drag.navigator)
+			}
+			if inspectorButton.Clicked() {
 				a.toggleInspector()
 			}
 		})
@@ -125,7 +136,11 @@ func (a *App) quickButton(c *ui.Context, centered bool, x, y float32) {
 // native menu of the recent folders, with the one open checked, so the
 // window's title is also the way between projects.
 func (a *App) projectTitle(c *ui.Context) {
-	b := ui.ButtonBase(c).Label(locales.MsgSwitchProject()).Tooltip(tildePath(a.root)).
+	titlePath := a.workspaceID
+	if titlePath == "" {
+		titlePath = a.root
+	}
+	b := ui.ButtonBase(c).Label(locales.MsgSwitchProject()).Tooltip(tildePath(titlePath)).
 		Padding(0, 5, 0, 0).Radius(6).Shrink(1).Bind(&a.titleButton)
 	if b.Hovered() || b.Pressed() {
 		b.Background(colors(c).Pill)
@@ -140,7 +155,7 @@ func (a *App) projectTitle(c *ui.Context) {
 	}
 	b.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, filepath.Base(a.root)).Bold().SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			ui.Text(c, a.workspaceTitle()).Bold().SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			symbolIcon(c, icChevron, 9, colors(c).Dim).Shrink(0)
 		})
 	})
@@ -149,7 +164,7 @@ func (a *App) projectTitle(c *ui.Context) {
 func (a *App) projectPopoverMenu(m *ui.Menu) {
 	for _, p := range a.cfg.Recent {
 		p := p
-		if m.Item(projectLabel(a.cfg.Recent, p)).ID(p).Radio(p == a.root).Tooltip(p).Chosen() {
+		if m.Item(projectLabel(a.cfg.Recent, p)).ID(p).Radio(p == a.workspaceID).Tooltip(p).Chosen() {
 			a.openRecent(p)
 		}
 	}
@@ -172,7 +187,7 @@ func (a *App) projectMenu(x, y int) {
 			Label:   projectLabel(a.cfg.Recent, p),
 			ToolTip: p,
 			Type:    mygo.MenuItemCheckbox,
-			Checked: p == a.root,
+			Checked: p == a.workspaceID,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.post.Post(func() { a.openRecent(p) })
 			},
@@ -237,44 +252,87 @@ func (a *App) modeSwitch(c *ui.Context) {
 	}
 }
 
-// activityView is the pill in the middle of the toolbar, as Xcode's: what
-// the app is doing, and what went wrong.
-func (a *App) activityView(c *ui.Context) {
-	state, serverErr, name := a.lspState, a.lspErr, "gopls"
-	retry := a.retryLSP
-	if a.focus != nil && languages.TypeScriptLanguage(a.activePath()) != "" {
-		state, serverErr, name = a.tsState, a.tsErr, "tsrs"
-		retry = a.retryTypeScriptLSP
+// activeServer is the language server of the focused file: its state, the
+// error it failed with, its name, and how to retry it.
+// serverStatus shows the active file's language server once it is ready,
+// in the editor's status bar beside the line's commit. The toolbar keeps
+// only what is happening or what went wrong; being ready is a state to
+// look up, not activity.
+func (a *App) serverStatus(c *ui.Context) {
+	state, _, name, _ := a.activeServer()
+	if state != langserver.Ready {
+		return
 	}
-	if a.focus != nil && languages.ClangLanguage(a.activePath()) != "" {
-		state, serverErr, name = a.clangState, a.clangErr, "clangd"
-		retry = a.retryClangd
+	ui.Box(c).Size(6, 1)
+	ui.Text(c, locales.MsgReady2()+name).FontSize(11).TextColor(colors(c).Muted).SingleLine()
+}
+
+func (a *App) activeServer() (state langserver.State, serverErr error, name string, retry func()) {
+	state, serverErr, name, retry = a.lspState, a.lspErr, "gopls", a.retryLSP
+	if a.focus == nil {
+		return
 	}
-	if a.focus != nil && languages.CMakeLanguage(a.activePath()) != "" {
-		state, serverErr, name = a.cmakeState, a.cmakeErr, "cmake-language-server"
-		retry = a.retryCMake
+	path := a.activePath()
+	switch {
+	case languages.TypeScriptLanguage(path) != "":
+		state, serverErr, name, retry = a.tsState, a.tsErr, "tsrs", a.retryTypeScriptLSP
+	case languages.ClangLanguage(path) != "":
+		state, serverErr, name, retry = a.clangState, a.clangErr, "clangd", a.retryClangd
+	case languages.CMakeLanguage(path) != "":
+		state, serverErr, name, retry = a.cmakeState, a.cmakeErr, "cmake-language-server", a.retryCMake
 	}
-	if a.focus != nil {
-		if m := a.customServerFor(a.activePath()); m != nil {
-			idx := a.customIndex(m)
-			if st, ok := a.customStates[idx]; ok {
-				state, serverErr, name = st.state, st.err, a.customLSPSpecs[idx].Name
-			}
-			if idx >= 0 {
-				retry = func() { a.retryCustomLSP(idx) }
-			}
+	if m := a.customServerFor(path); m != nil {
+		idx := a.customIndex(m)
+		if st, ok := a.customStates[idx]; ok {
+			state, serverErr, name = st.state, st.err, a.customLSPSpecs[idx].Name
 		}
+		if idx >= 0 {
+			retry = func() { a.retryCustomLSP(idx) }
+		}
+	}
+	return
+}
+
+// activityView is the pill in the middle of the toolbar, as Xcode's: what
+// the app is doing, and what went wrong. A server that is ready says so in
+// the editor's status bar instead: being ready is a state to look up, not
+// activity.
+// activityPending reports whether the toolbar's activity pill has
+// something to say: work in progress, or a state that went wrong. Ready,
+// and a server that is off, say nothing here.
+func (a *App) activityPending(state langserver.State) bool {
+	switch {
+	case a.finding, a.task != nil && a.task.status == "taskRunning", a.find.running:
+		return true
+	case state == langserver.Failed, state == langserver.Starting, state == langserver.Degraded:
+		return true
+	case a.watchErr != nil:
+		return true
+	}
+	return false
+}
+
+func (a *App) activityView(c *ui.Context) {
+	state, serverErr, name, retry := a.activeServer()
+	// Nothing to report, nothing to build: an empty pill would still take
+	// its height, pushing the title above the toolbar's middle.
+	if !a.activityPending(state) {
+		return
 	}
 	pill := ui.Row(c).Height(16).MaxWidth(260).Shrink(1).Gap(5).AlignItems(ui.Center)
 	pill.Children(func() {
 		// The dot tells the state at a glance, as Peek's toolbar does: the
-		// accent while work goes on, red when it went wrong.
+		// accent while work goes on, red when it went wrong. Errors a
+		// operation produced are the error banner's, not the pill's: the
+		// pill holds states alone, so no event can mask them.
 		dot := colors(c).Muted
 		switch {
 		case a.finding, a.find.running, state == langserver.Starting:
 			dot = c.Theme().Accent
-		case a.noticeError, state == langserver.Failed, a.watchErr != nil:
+		case state == langserver.Failed, a.watchErr != nil:
 			dot = colors(c).Err
+		case state == langserver.Degraded:
+			dot = ui.RGB(0xff, 0x95, 0x00)
 		}
 		if dot != colors(c).Muted {
 			ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
@@ -294,12 +352,13 @@ func (a *App) activityView(c *ui.Context) {
 			if stop.Clicked() {
 				a.stopGoTask()
 			}
-		case a.notice != "":
-			t := ui.Text(c, a.notice).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).Tooltip(a.notice)
-			if a.noticeError {
-				t.TextColor(colors(c).Err)
+		case state == langserver.Failed:
+			msg := name + " unavailable"
+			if serverErr != nil {
+				msg = name + ": " + shortErr(serverErr)
 			}
-			if state == langserver.Failed && ui.Button(c, locales.Retry()).Label(locales.MsgRetry()+name).Padding(0, 6).FontSize(11).Clicked() {
+			ui.Text(c, msg).FontSize(12).TextColor(colors(c).Err).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			if ui.Button(c, locales.Retry()).Label(locales.MsgRetry()+name).Padding(0, 6).FontSize(11).Clicked() {
 				retry()
 			}
 		case a.find.running:
@@ -318,21 +377,10 @@ func (a *App) activityView(c *ui.Context) {
 		case state == langserver.Starting:
 			ui.Spinner(c).FontSize(11)
 			ui.Text(c, locales.MsgStarting()+name+"…").FontSize(12).TextColor(colors(c).Muted)
-		case state == langserver.Failed:
-			msg := name + " unavailable"
-			if serverErr != nil {
-				msg = name + ": " + shortErr(serverErr)
-			}
-			ui.Text(c, msg).FontSize(12).TextColor(colors(c).Err).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			if ui.Button(c, locales.Retry()).Label(locales.MsgRetry()+name).Padding(0, 6).FontSize(11).Clicked() {
-				retry()
-			}
 		case a.watchErr != nil:
 			ui.Text(c, locales.MsgNotWatchingForChanges()).FontSize(12).TextColor(colors(c).Muted).Tooltip(a.watchErr.Error())
-		case state == langserver.Ready:
-			ui.Text(c, locales.MsgReady2()+name).FontSize(12).TextColor(colors(c).Muted)
-		default:
-			ui.Text(c, locales.MsgReady()).FontSize(12).TextColor(colors(c).Muted)
+		case state == langserver.Degraded:
+			ui.Text(c, locales.MsgDegraded()+name).FontSize(12).TextColor(ui.RGB(0xff, 0x95, 0x00)).Tooltip(locales.MsgDegradedExplanation())
 		}
 	})
 }

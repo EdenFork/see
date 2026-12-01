@@ -50,7 +50,7 @@ func commandsFor(goos string) []command {
 		{"problems.show", "Show Problems", "Cmd+Shift+", "M", ui.Cmd | ui.Shift, ui.KeyM, (*App).showProblems},
 		{"help.quick", "Show Quick Help", "Alt+Cmd+", "K", ui.Alt | ui.Cmd, ui.KeyK, func(a *App) { a.showQuickHelpAtCaret() }},
 		{"regex.playground", "Test Regex", "", "", 0, 0, func(a *App) { a.openRegexPlayground() }},
-		{"help.toggleInspector", "Toggle Quick Help Inspector", "Alt+Cmd+", "I", ui.Alt | ui.Cmd, ui.KeyI, func(a *App) { a.toggleInspector() }},
+		{"help.toggleInspector", "Quick Help Inspector", "Alt+Cmd+", "I", ui.Alt | ui.Cmd, ui.KeyI, func(a *App) { a.toggleInspector() }},
 		{"problem.next", "Next Problem", "", "F8", 0, ui.KeyF8, func(a *App) { a.goToProblem(1) }},
 		{"problem.previous", "Previous Problem", "Shift+", "F8", ui.Shift, ui.KeyF8, func(a *App) { a.goToProblem(-1) }},
 		{"line.goto", "Go to Line", "Ctrl+", "G", ui.Ctrl, ui.KeyG, func(a *App) {
@@ -58,7 +58,7 @@ func commandsFor(goos string) []command {
 				a.openQuickPanel(":")
 			}
 		}},
-		{"navigator.reveal", "Reveal in Project Navigator", "Cmd+Shift+", "J", ui.Cmd | ui.Shift, ui.KeyJ, func(a *App) {
+		{"navigator.reveal", "Reveal in Project", "Cmd+Shift+", "J", ui.Cmd | ui.Shift, ui.KeyJ, func(a *App) {
 			a.revealInProjectNavigator(a.activeProjectFile())
 		}},
 		{"symbols.file", "Search File Symbols", "Alt+Cmd+", "O", ui.Alt | ui.Cmd, ui.KeyO, func(a *App) { a.openQuickPanel("@") }},
@@ -74,7 +74,7 @@ func commandsFor(goos string) []command {
 		{"bookmarks.show", "Show Bookmarks", "", "", 0, 0, func(a *App) { a.sidebarOff, a.navigator = false, navBookmarks }},
 		{"bookmark.toggle", "Toggle Bookmark", "Alt+Cmd+", "B", ui.Alt | ui.Cmd, ui.KeyB, func(a *App) { a.toggleBookmark() }},
 		{"jumpbar.documentItems", "Show Document Items", docItemsLabel, docItemsKeyName, docItemsMods, docItemsKey, func(a *App) { a.focus.jumpSymbols = true }},
-		{"jumpbar.groupFiles", "Show Group Files", groupFilesLabel, groupFilesKeyName, groupFilesMods, groupFilesKey, func(a *App) { a.focus.jumpFiles = true }},
+		{"jumpbar.groupFiles", "Show Group Files", groupFilesLabel, groupFilesKeyName, groupFilesMods, groupFilesKey, func(a *App) { a.focus.jumpFiles, a.focus.jumpFilesDirect = true, true }},
 		{"counterpart.next", "Next Counterpart", counterpartLabel, "↓", counterpartMods, ui.KeyDown, func(a *App) { a.switchCounterpart(1) }},
 		{"counterpart.previous", "Previous Counterpart", counterpartLabel, "↑", counterpartMods, ui.KeyUp, func(a *App) { a.switchCounterpart(-1) }},
 		{"git.show", "Show Git", "", "", 0, 0, func(a *App) { a.sidebarOff, a.navigator = false, navGit; a.refreshGit() }},
@@ -83,8 +83,8 @@ func commandsFor(goos string) []command {
 			a.refreshGit()
 		}},
 		{"search.editResults", "Edit Search Results", "", "", 0, 0, func(a *App) { a.openSearchEdit() }},
-		{"git.showLog", "Git: Show Log", "", "", 0, 0, func(a *App) { a.openGitLog() }},
-	{"git.stash", "Git: Stash Changes…", "", "", 0, 0, func(a *App) { a.beginStash() }},
+		{"git.showLog", "Git: Show Log", "Cmd+Shift+", "L", ui.Cmd | ui.Shift, ui.KeyL, func(a *App) { a.openGitLog() }},
+		{"git.stash", "Git: Stash Changes…", "", "", 0, 0, func(a *App) { a.beginStash() }},
 		{"history.file", "Show File History", "", "", 0, 0, func(a *App) { a.showActiveFileHistory() }},
 		{"history.compare", "Compare with Revision…", "", "", 0, 0, func(a *App) { a.showActiveRevision() }},
 		{"history.local", "Show Local History", "", "", 0, 0, func(a *App) { a.showActiveLocalHistory() }},
@@ -108,7 +108,7 @@ func commandsFor(goos string) []command {
 		{"files.filter", "Filter Files", "Alt+Cmd+", "J", ui.Alt | ui.Cmd, ui.KeyJ, func(a *App) {
 			a.sidebarOff, a.navigator, a.filter.focus = false, navFiles, true
 		}},
-		{"navigator.toggle", "Show or Hide the Navigator", "Cmd+", "B", ui.Cmd, ui.KeyB, func(a *App) { a.sidebarOff = !a.sidebarOff }},
+		{"navigator.toggle", "Sidebar", "Cmd+", "B", ui.Cmd, ui.KeyB, func(a *App) { a.sidebarOff = !a.sidebarOff }},
 		{"nav.back", "Go Back", backMods, "-", 0, ui.KeyMinus, func(a *App) { a.goBack() }},
 		{"nav.forward", "Go Forward", forwardMods, "-", 0, ui.KeyMinus, func(a *App) { a.goForward() }},
 		{"editorGroup.focusNext", "Focus Next Editor", "", "F6", 0, ui.KeyF6, func(a *App) { a.cycleEditorGroup(1) }},
@@ -135,13 +135,40 @@ func commandsFor(goos string) []command {
 		{"editorGroup.addRight", "Add Editor on Right", "Cmd+", "D", ui.Cmd, ui.KeyD, func(a *App) { a.splitActive(sideRight) }},
 		{"editorGroup.addBelow", "Add Editor Below", "Cmd+Shift+", "D", ui.Cmd | ui.Shift, ui.KeyD, func(a *App) { a.splitActive(sideBottom) }},
 		{"editorGroup.maximize", "Maximize Editor", maximizeLabel, "Return", maximizeMods, ui.KeyEnter, func(a *App) { a.toggleMaximizeEditor() }},
-		{"terminal.toggle", "Show or Hide the Terminal", "Cmd+Shift+", "Y", ui.Cmd | ui.Shift, ui.KeyY, func(a *App) { a.toggleTerminal() }},
+		{"terminal.toggle", "Terminal", "Cmd+Shift+", "Y", ui.Cmd | ui.Shift, ui.KeyY, func(a *App) { a.toggleTerminal() }},
 		{"go.build", "Go: Build Workspace", "Cmd+Shift+", "B", ui.Cmd | ui.Shift, ui.KeyB, func(a *App) { a.runGoTask(tasks.Build) }},
 		{"go.test", "Go: Test Workspace", "", "", 0, 0, func(a *App) { a.runGoTask(tasks.Test) }},
 		{"tasks.show", "Tasks: Show", "", "", 0, 0, func(a *App) { a.showTasks() }},
 		{"tasks.stop", "Tasks: Stop", "", "", 0, 0, func(a *App) { a.stopGoTask() }},
 		{"output.show", "Show Output", "", "", 0, 0, func(a *App) { a.term.open = true; a.term.view = panelOutput; a.term.focus = nil }},
 		{"terminal.new", "New Terminal", "Ctrl+Shift+", "`", ui.Ctrl | ui.Shift, ui.KeyBackquote, func(a *App) { a.newTerminalTab() }},
+		{"terminal.splitRight", "Split Terminal Right", "Cmd+", "D", 0, 0, func(a *App) { a.splitTerminal(false) }},
+		{"terminal.splitDown", "Split Terminal Down", "Cmd+Shift+", "D", 0, 0, func(a *App) { a.splitTerminal(true) }},
+		{"terminal.zoom", "Zoom Terminal Pane", "", "", 0, 0, func(a *App) { a.toggleTermZoom() }},
+		{"terminal.unzoom", "Show All Panes", "", "", 0, 0, func(a *App) { a.toggleTermZoom() }},
+		{"terminal.closePane", "Close Terminal Pane", "Cmd+", "W", 0, 0, func(a *App) {
+			if tab := a.term.active; tab != nil && tab.active != nil {
+				a.closePane(tab.active)
+			}
+		}},
+		{"terminal.closeTab", "Close Terminal Tab", "", "", 0, 0, func(a *App) {
+			if tab := a.term.active; tab != nil {
+				a.closeTermTab(tab)
+			}
+		}},
+		{"terminal.nextTab", "Next Terminal Tab", "Cmd+Shift+", "]", 0, 0, func(a *App) { a.cycleTermTab(1) }},
+		{"terminal.previousTab", "Previous Terminal Tab", "Cmd+Shift+", "[", 0, 0, func(a *App) { a.cycleTermTab(-1) }},
+		{"terminal.renameTab", "Rename Terminal Tab", "", "", 0, 0, func(a *App) {
+			if tab := a.term.active; tab != nil {
+				a.selectTermTab(tab)
+				a.startTermRename(tab)
+			}
+		}},
+		{"terminal.clear", "Clear Terminal", "Cmd+", "K", 0, 0, func(a *App) {
+			if tab := a.term.active; tab != nil && tab.active != nil && tab.active.term != nil {
+				tab.active.term.ClearScreen()
+			}
+		}},
 		{"terminal.openExternal", "Open in External Terminal", "Cmd+Shift+", "C", ui.Cmd | ui.Shift, ui.KeyC, func(a *App) { a.openExternalTerminal() }},
 		{"app.settings", "Settings", "Cmd+", ",", ui.Cmd, ui.KeyComma, func(a *App) {
 			a.host.OpenSettings()
@@ -213,10 +240,10 @@ func commandsFor(goos string) []command {
 		addEditorCommand("transform.trimTrailingWhitespace", "Trim Trailing Whitespace", editor.TrimTrailingWhitespace),
 	)
 	for n := 1; n <= 9; n++ {
-		label := fmt.Sprintf("Select Tab %d", n)
+		label := locales.CommandSelectTab(n)
 		id := fmt.Sprintf("tab.select%d", n)
 		if n == 9 {
-			label = "Select Last Tab"
+			label = locales.CommandSelectLastTab()
 			id = "tab.selectLast"
 		}
 		cmds = append(cmds, command{id, label, "Cmd+", fmt.Sprint(n), ui.Cmd, ui.Key1 + ui.Key(n-1), func(a *App) { a.activateTabNumber(n) }})
@@ -301,31 +328,29 @@ func (a *App) openPalette() {
 	a.openQuickPanel(">")
 }
 
-func (a *App) installSee() {
+// installSee reports what it did, for the settings card to mirror
+// inline besides the feedback the toast or the banner carries.
+func (a *App) installSee() string {
+	fail := func(msg string) string { a.fail(msg); return msg }
 	exe, err := os.Executable()
 	if err != nil {
-		a.note(locales.MsgCouldNotLocateTheApplication()+err.Error(), true)
-		return
+		return fail(locales.MsgCouldNotLocateTheApplication() + err.Error())
 	}
 	exe, err = filepath.EvalSymlinks(exe)
 	if err != nil {
-		a.note(locales.MsgCouldNotLocateTheApplication()+err.Error(), true)
-		return
+		return fail(locales.MsgCouldNotLocateTheApplication() + err.Error())
 	}
 	if strings.Contains(filepath.ToSlash(exe), "/go-build") || strings.Contains(filepath.ToSlash(exe), "/.mygo/dev/") {
-		a.note(locales.MsgBuildAPermanentExecutableBeforeInstallingTheSee(), true)
-		return
+		return fail(locales.MsgBuildAPermanentExecutableBeforeInstallingTheSee())
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		a.note(locales.MsgCouldNotLocateYourHomeDirectory()+err.Error(), true)
-		return
+		return fail(locales.MsgCouldNotLocateYourHomeDirectory() + err.Error())
 	}
 	dir := filepath.Join(home, ".local", "bin")
 	path, already, err := installSeeCommand(exe, dir)
 	if err != nil {
-		a.note(fmt.Sprintf(locales.MsgCouldNotInstallSV(), path, err), true)
-		return
+		return fail(fmt.Sprintf(locales.MsgCouldNotInstallSV(), path, err))
 	}
 	msg := "Installed see at " + path
 	if already {
@@ -340,31 +365,34 @@ func (a *App) installSee() {
 	if !found {
 		msg += ". Add " + dir + " to your PATH."
 	}
-	a.note(msg, false)
+	a.flash(msg)
+	return msg
 }
 
-func (a *App) uninstallSee() {
+// uninstallSee reports what it did, as installSee does.
+func (a *App) uninstallSee() string {
+	fail := func(msg string) string { a.fail(msg); return msg }
 	exe, err := os.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err != nil {
-		a.note(locales.MsgCouldNotLocateTheApplication()+err.Error(), true)
-		return
+		return fail(locales.MsgCouldNotLocateTheApplication() + err.Error())
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		a.note(locales.MsgCouldNotLocateYourHomeDirectory()+err.Error(), true)
-		return
+		return fail(locales.MsgCouldNotLocateYourHomeDirectory() + err.Error())
 	}
 	path, removed, err := uninstallSeeCommand(exe, filepath.Join(home, ".local", "bin"))
 	if err != nil {
-		a.note(fmt.Sprintf(locales.MsgCouldNotUninstallSV(), path, err), true)
-	} else if !removed {
-		a.note(locales.MsgTheSeeCommandIsNotInstalledAt()+path, false)
-	} else {
-		a.note(locales.MsgUninstalledSeeFrom()+path, false)
+		return fail(fmt.Sprintf(locales.MsgCouldNotUninstallSV(), path, err))
 	}
+	msg := locales.MsgUninstalledSeeFrom() + path
+	if !removed {
+		msg = locales.MsgTheSeeCommandIsNotInstalledAt() + path
+	}
+	a.flash(msg)
+	return msg
 }
 
 func uninstallSeeLink(exe, dir string) (path string, removed bool, err error) {

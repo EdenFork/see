@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"math"
-	"path/filepath"
 	"see/locales"
 	"strings"
 	"unicode/utf8"
@@ -50,6 +49,26 @@ func (a *App) editorArea(c *ui.Context) {
 				a.inspectorDivider(c)
 				a.inspectorView(c)
 			})
+		} else if a.navigatorDragging {
+			ui.Column(c).Width(120).FillHeight().Shrink(0).Padding(6).Children(func() {
+				a.navigatorDropPane(c)
+			})
+		}
+	})
+}
+
+// navigatorDropPane is the secondary-sidebar landing strip shown while the
+// right sidebar is closed. Dropping there opens the moved view on the right
+// instead of making the user open Quick Help first.
+func (a *App) navigatorDropPane(c *ui.Context) {
+	pane := ui.Column(c).Fill().Background(colors(c).Sidebar).Radius(6)
+	_, over := ui.DragOver[*navigatorDrag](pane)
+	if drag, ok := ui.Drop[*navigatorDrag](pane); ok {
+		a.moveNavigatorRight(drag.navigator)
+	}
+	pane.Children(func() {
+		if over {
+			ui.Box(c).Fill().Background(colors(c).DropZone).Border(2, c.Theme().Accent).Radius(6).PassThrough()
 		}
 	})
 }
@@ -78,7 +97,11 @@ func (a *App) layoutView(c *ui.Context, n *layout) {
 
 func (a *App) groupView(c *ui.Context, g *group) {
 	focused := g == a.focus && len(a.groups()) > 1
-	col := ui.Column(c.Key(g)).Grow(1).Fill().FocusRing(false).Bind(&g.focusHandle).Label(fmt.Sprintf("%s %d", locales.Catalog.Format(i18n.Locale(), "editorGroup", nil), g.id))
+	// The root is transparent where the window material shows; the editor stays opaque.
+	col := ui.Column(c.Key(g)).Grow(1).Fill().FocusRing(false).
+		Bind(&g.focusHandle).
+		Label(fmt.Sprintf("%s %d", locales.Catalog.Format(i18n.Locale(), "editorGroup", nil), g.id)).
+		Background(colors(c).Editor)
 	if !a.groupHasFocusTarget(g) {
 		col.Focusable()
 		if a.focusGroupTarget == g {
@@ -92,7 +115,7 @@ func (a *App) groupView(c *ui.Context, g *group) {
 		})
 	}
 	col.Children(func() {
-		if len(g.order) > 1 || len(a.groups()) > 1 {
+		if len(g.order) > 0 || len(a.groups()) > 1 {
 			a.tabBar(c, g)
 		}
 		if len(g.order) > 0 {
@@ -124,6 +147,7 @@ func (a *App) groupView(c *ui.Context, g *group) {
 			ui.Row(c).FillWidth().Height(24).Padding(0, 10).AlignItems(ui.Center).
 				BorderWidth(1, 0, 0, 0).BorderColor(colors(c).Separator).Background(colors(c).Editor).Children(func() {
 				a.blameStatus(c, a.docs[g.active], st)
+				a.serverStatus(c)
 				if d := a.docs[g.active]; d != nil {
 					if _, found := g.regexAtCaret(d, st); found {
 						button := ui.Button(c.Key("regex-context-action"), locales.CommandTestRegex()).FontSize(10).Height(20).Padding(1, 5).Shrink(0).Label(locales.CommandTestRegex())
@@ -301,7 +325,7 @@ func (a *App) groupContent(c *ui.Context, g *group) {
 					view.Focus()
 				}
 				if a.focusGroupTarget == nil && view.FocusWithin() {
-					a.focus = g
+					a.observeFocusedGroup(g)
 				}
 				a.commitFileBar(c, v)
 			})
@@ -312,7 +336,7 @@ func (a *App) groupContent(c *ui.Context, g *group) {
 			view.Focus()
 		}
 		if a.focusGroupTarget == nil && view.FocusWithin() {
-			a.focus = g
+			a.observeFocusedGroup(g)
 		}
 		return
 	}
@@ -335,7 +359,7 @@ func (a *App) document(c *ui.Context, g *group, d *doc) {
 	switch {
 	case d.err != nil:
 		a.message(c, locales.MsgCouldNotOpen()+d.name, describeErr(d.err), locales.Retry(), func() { a.reloadDoc(d) })
-	case d.loading && st == nil:
+	case d.loadingVisible && st == nil:
 		ui.Row(c).Grow(1).FillWidth().Center().Gap(8).Children(func() {
 			ui.Spinner(c)
 			ui.Text(c, locales.MsgLoading2()+d.name+"…").TextColor(colors(c).Muted)
@@ -642,11 +666,14 @@ func (a *App) document(c *ui.Context, g *group, d *doc) {
 			// A navigation went here: the keys read on from it.
 			ed.Focus()
 			a.focusEditor = nil
-		case g == a.focus && !a.term.open:
+		case g == a.focus && !a.term.open && !d.previewOpened:
+			// An editor opened to be edited takes the keyboard as it
+			// appears; a preview's does not, so that a click in the tree
+			// keeps the keys walking its rows.
 			ed.AutoFocus()
 		}
 		if a.focusGroupTarget == nil && ed.FocusWithin() && a.focus != g {
-			a.focus = g
+			a.observeFocusedGroup(g)
 		}
 	}
 }
@@ -877,10 +904,10 @@ func (a *App) trustBanner(c *ui.Context) {
 	// for.
 	ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Background(colors(c).InfoBg).Children(func() {
 		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-			ui.Text(c, locales.TrustBannerLead(filepath.Base(a.root))).FontSize(12).FontWeight(600).FillWidth()
+			ui.Text(c, a.trustBannerLead()).FontSize(12).FontWeight(600).FillWidth()
 			ui.Text(c, locales.TrustBannerDetail()).FontSize(11).TextColor(colors(c).Muted).FillWidth()
 		})
-		ui.Button(c, locales.TrustFolder()).OnClick(a.trust)
+		ui.Button(c, a.trustButtonLabel()).OnClick(a.trust)
 		ui.Button(c, locales.NotNow()).OnClick(func() { a.trustAsk, a.afterTrust = false, nil; a.trustDismissed = true })
 	})
 }

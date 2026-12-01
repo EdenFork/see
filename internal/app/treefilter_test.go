@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"see/internal/config"
+	"see/internal/workspace"
 	"see/locales"
 )
 
@@ -151,5 +152,30 @@ func TestHiddenNamePatternsAfterReload(t *testing.T) {
 		if got := a.hiddenPath(name); got != hidden {
 			t.Errorf("hiddenPath(%q) = %v, want %v", name, got, hidden)
 		}
+	}
+}
+
+func TestMultiRootTreeFilterCombinesHiddenNamesAndWorkspaceExcludes(t *testing.T) {
+	base := t.TempDir()
+	first, second := filepath.Join(base, "first"), filepath.Join(base, "cache")
+	cfg := config.Load("")
+	cfg.HiddenNamePattern = "^cache$\n\\.sln$"
+	visible := filepath.Join(second, "visible.txt")
+	a := &App{
+		root:             first,
+		cfg:              cfg,
+		workspaceFolders: []workspace.Folder{{Path: first}, {Path: second}},
+		workspaceSettings: workspace.Settings{
+			FilesExclude: map[string]bool{"generated/**": true},
+		},
+		quick: quickOpen{files: []string{
+			visible, filepath.Join(second, "visible.sln"), filepath.Join(first, "cache", "visible.txt"),
+			filepath.Join(second, "generated", "visible.txt"),
+		}},
+	}
+	a.filter.query = "visible"
+	a.syncFilter()
+	if a.filter.matches != 1 || len(a.filter.tree[second]) != 1 || a.filter.tree[second][0] != visible {
+		t.Fatalf("expected only the visible file under the second root, got %v", a.filter.tree)
 	}
 }

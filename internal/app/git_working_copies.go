@@ -14,22 +14,26 @@ import (
 )
 
 type gitWorkingCopy struct {
-	changes         []git.Change
-	counts          [2]map[string]git.FileStat
-	selected        map[string]bool
-	selectionAnchor string
-	message         string
-	err             string
-	loading         bool
-	busy            bool
-	merging         bool
-	closed          bool
-	refreshSeq      uint64
-	diffSeq         uint64
+	changes       []git.Change
+	foldedChanges map[string]bool // folders folded in the changes tree, keyed by section:root:path
+	counts        [2]map[string]git.FileStat
+	selected      map[string]bool
+	// conflictedClosed, stagedClosed, and unstagedClosed fold this
+	// repository's changes groups, as its header folds them all.
+	conflictedClosed, stagedClosed, unstagedClosed bool
+	selectionAnchor                                string
+	message                                        string
+	err                                            string
+	loading                                        bool
+	busy                                           bool
+	merging                                        bool
+	closed                                         bool
+	refreshSeq                                     uint64
+	diffSeq                                        uint64
 }
 
 func (a *App) showsRepositoryChanges() bool {
-	return a.cfg.GitAutoDiscover && a.git.repositoriesLoaded && len(a.git.repositories) > 1 && a.git.branchDiffMode == uncommittedMode
+	return a.cfg.GitAutoDiscover && a.git.repositoriesLoaded && len(a.git.repositories) > 0 && a.git.branchDiffMode == uncommittedMode
 }
 
 func (a *App) gitChangeTabKey(root string, change git.Change, staged bool) string {
@@ -50,9 +54,6 @@ func (a *App) gitWorkingCopiesNavigator(c *ui.Context) {
 		}
 		ui.Column(c).Grow(1).FillWidth().Children(func() {
 			a.gitSectionHeader(c, locales.MsgChanges(), count, &a.git.changesClosed, func() {
-				if a.git.changesClosed {
-					return
-				}
 				if a.git.root != "" {
 					a.branchDiffModePicker(c)
 					if a.git.syncing != "" {
@@ -63,6 +64,7 @@ func (a *App) gitWorkingCopiesNavigator(c *ui.Context) {
 						a.syncButtons(c)
 					}
 				}
+				a.gitChangesViewButton(c)
 				tip := locales.MsgRefreshStatus()
 				if a.hasRemote() {
 					tip = locales.MsgFetchAndRefreshStatus()
@@ -131,10 +133,7 @@ func (a *App) gitWorkingCopyGroup(c *ui.Context, root string, workingCopy *gitWo
 			unstaged++
 		}
 	}
-	label := filepath.Base(root)
-	if rel, err := filepath.Rel(a.realRoot, root); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		label = filepath.ToSlash(rel)
-	}
+	label := a.gitRepositoryLabel(root)
 	ui.Column(c.Key("changes-repository:" + root)).FillWidth().Children(func() {
 		repoDisclosure(c.Key("repository-header"), 0, label, icGit, workingCopy.closed, func() {
 			workingCopy.closed = !workingCopy.closed
@@ -143,12 +142,6 @@ func (a *App) gitWorkingCopyGroup(c *ui.Context, root string, workingCopy *gitWo
 				return
 			}
 			busy := workingCopy.busy || root == a.git.root && a.git.busy
-			if staged > 0 && glyphButton(c, icMinus, locales.MsgUnstageAllChanges(), locales.MsgUnstageAllChanges(), false, busy).Clicked() {
-				a.stageAllGitWorkingCopyChanges(root, true)
-			}
-			if unstaged > 0 && glyphButton(c, icPlus, locales.MsgStageAllChanges(), locales.MsgStageAllChanges(), false, busy).Clicked() {
-				a.stageAllGitWorkingCopyChanges(root, false)
-			}
 			if root == a.git.root && len(workingCopy.changes) > 0 && glyphButton(c, icStash, locales.MsgStash(), locales.MsgStash(), false, busy || a.git.stashing).Clicked() {
 				a.beginStash()
 			}
@@ -179,18 +172,28 @@ func (a *App) gitWorkingCopyGroup(c *ui.Context, root string, workingCopy *gitWo
 			ui.Text(c, locales.MsgNoChanges()).FontSize(gitSidebarRowLabelSize).TextColor(colors(c).Muted).
 				Padding(gitSidebarEmptyInset, sidebarInset+gitSidebarTreeIndent).SingleLine().Ellipsis("…").MinWidth(0)
 		}
-		for _, change := range workingCopy.changes {
-			if change.Conflicted() {
-				a.gitConflictRowIn(c, root, workingCopy, change)
+		busy := workingCopy.busy || root == a.git.root && a.git.busy
+		if conflicts > 0 {
+			a.gitSection(c, "git-section:"+root+":conflicted", gitConflictText("gitConflictedFiles"), conflicts, &workingCopy.conflictedClosed, nil)
+			if !workingCopy.conflictedClosed {
+				a.gitChangeRows(c, root, workingCopy, workingCopy.changes, gitChangeTreeSection{conflicted: true})
 			}
 		}
 		if staged > 0 {
-			a.gitSection(c, locales.MsgStagedChanges(), staged)
-			a.gitWorkingCopyRows(c, root, workingCopy, true)
+			a.gitSection(c, "git-section:"+root+":staged", locales.MsgStagedChanges(), staged, &workingCopy.stagedClosed, func() {
+				a.gitSectionActions(c, root, workingCopy, workingCopy.changes, true, busy)
+			})
+			if !workingCopy.stagedClosed {
+				a.gitWorkingCopyRows(c, root, workingCopy, true)
+			}
 		}
 		if unstaged > 0 {
-			a.gitSection(c, locales.MsgChanges(), unstaged)
-			a.gitWorkingCopyRows(c, root, workingCopy, false)
+			a.gitSection(c, "git-section:"+root+":unstaged", locales.MsgUnstagedChanges(), unstaged, &workingCopy.unstagedClosed, func() {
+				a.gitSectionActions(c, root, workingCopy, workingCopy.changes, false, busy)
+			})
+			if !workingCopy.unstagedClosed {
+				a.gitWorkingCopyRows(c, root, workingCopy, false)
+			}
 		}
 		if root == a.git.root {
 			a.stashRows(c)
@@ -199,11 +202,7 @@ func (a *App) gitWorkingCopyGroup(c *ui.Context, root string, workingCopy *gitWo
 }
 
 func (a *App) gitWorkingCopyRows(c *ui.Context, root string, workingCopy *gitWorkingCopy, staged bool) {
-	for _, change := range workingCopy.changes {
-		if gitChangeInSection(change, staged) {
-			a.gitRowIn(c, root, workingCopy, change, staged)
-		}
-	}
+	a.gitChangeRows(c, root, workingCopy, workingCopy.changes, gitChangeTreeSection{staged: staged})
 }
 
 func (a *App) gitWorkingCopyCommitBar(c *ui.Context, root string, workingCopy *gitWorkingCopy, staged int, conflicted bool) {
@@ -362,10 +361,10 @@ func (a *App) runGitWorkingCopyAction(root string, args ...string) {
 				a.git.diffSeq++
 			}
 			if err != nil {
-				a.note(locales.MsgGit()+err.Error(), true)
+				a.fail(locales.MsgGit() + err.Error())
 			} else if args[0] == "commit" {
 				workingCopy.message = ""
-				a.note(locales.MsgCommittedStagedChanges(), false)
+				a.flash(locales.MsgCommittedStagedChanges())
 			}
 			if root == a.git.root {
 				a.refreshGit()
@@ -402,13 +401,7 @@ func (a *App) stageAllGitWorkingCopyChanges(root string, staged bool) {
 	if workingCopy == nil {
 		return
 	}
-	var changes []git.Change
-	for _, change := range workingCopy.changes {
-		if gitChangeInSection(change, staged) {
-			changes = append(changes, change)
-		}
-	}
-	a.stageGitWorkingCopyChanges(root, staged, changes)
+	a.stageGitWorkingCopyChanges(root, staged, gitChangesInSection(workingCopy.changes, staged))
 }
 
 func (a *App) discardGitWorkingCopyChange(root string, change git.Change) {
@@ -425,7 +418,7 @@ func (a *App) discardGitWorkingCopyChanges(root string, changes []git.Change) {
 		path := workspace.DocPath(a.root, a.realRoot, filepath.Join(root, filepath.FromSlash(change.Path)))
 		paths[i] = path
 		if doc := a.docs[path]; doc != nil && doc.buf != nil && doc.buf.Modified() {
-			a.note(locales.MsgSaveOrCloseTheFileSUnsavedEdits(), true)
+			a.fail(locales.MsgSaveOrCloseTheFileSUnsavedEdits())
 			return
 		}
 	}
@@ -445,7 +438,7 @@ func (a *App) discardGitWorkingCopyChanges(root string, changes []git.Change) {
 			a.deleteConfirm = nil
 			for i := range changes {
 				if doc := a.docs[paths[i]]; doc != nil && doc.buf != nil && doc.buf.Modified() {
-					a.note(locales.MsgSaveOrCloseTheFileSUnsavedEdits(), true)
+					a.fail(locales.MsgSaveOrCloseTheFileSUnsavedEdits())
 					return
 				}
 			}
@@ -499,9 +492,9 @@ func (a *App) discardGitWorkingCopyChanges(root string, changes []git.Change) {
 						a.git.diffSeq++
 					}
 					if firstErr != nil {
-						a.note(locales.MsgCouldNotDiscardGitChanges()+firstErr.Error(), true)
+						a.fail(locales.MsgCouldNotDiscardGitChanges() + firstErr.Error())
 					} else {
-						a.quick.files = nil
+						a.quick.files, a.quick.err = nil, nil
 						a.filter.forQuery = ""
 					}
 					if root == a.git.root {

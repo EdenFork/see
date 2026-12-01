@@ -38,7 +38,7 @@ func (a *App) runGoTask(kind tasks.Kind) {
 	if a.root == "" || kind.Args() == nil {
 		return
 	}
-	if !a.cfg.IsTrusted(a.root) {
+	if !a.workspaceTrusted() {
 		a.trustAsk = true
 		a.afterTrust = func() { a.runGoTask(kind) }
 		return
@@ -125,14 +125,14 @@ func (a *App) openTaskLocation(path string, pos editor.Pos) {
 		for _, candidate := range a.quick.files {
 			if strings.HasSuffix("/"+filepath.ToSlash(candidate), suffix) {
 				if matched != "" {
-					a.note(taskMessage("tasksAmbiguousSource"), true)
+					a.fail(taskMessage("tasksAmbiguousSource"))
 					return
 				}
 				matched = filepath.Join(a.root, filepath.FromSlash(candidate))
 			}
 		}
 		if matched == "" {
-			a.note(taskMessage("tasksMissingSource"), true)
+			a.fail(taskMessage("tasksMissingSource"))
 			return
 		}
 		path = matched
@@ -147,7 +147,7 @@ func (a *App) openTaskLocation(path string, pos editor.Pos) {
 func (a *App) taskView(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, taskMessage("tasksTitle")).Bold().Grow(1)
+			ui.Box(c).Grow(1)
 			ui.Button(c, taskMessage("tasksBuild")).Label(commandLabel("go.build")).OnClick(func() { a.runGoTask(tasks.Build) })
 			ui.Button(c, taskMessage("tasksTest")).Label(commandLabel("go.test")).OnClick(func() { a.runGoTask(tasks.Test) })
 			if a.task != nil && a.task.status == "taskRunning" {

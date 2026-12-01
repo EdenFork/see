@@ -22,6 +22,7 @@ import (
 type gitState struct {
 	root, branch, message  string
 	repositories           []string
+	repositoryLabels       map[string]string
 	repositoriesLoaded     bool
 	repositoryScanLoading  bool
 	repositoryScanSeq      uint64
@@ -33,6 +34,8 @@ type gitState struct {
 	repository             git.RepositoryRefs
 	repositoryView         repositoryNavigator
 	changes                []git.Change
+	changesFlat            bool            // list changes flat instead of as a tree
+	foldedChanges          map[string]bool // folders folded in the changes tree, keyed by section:root:path
 	selected               map[string]bool // multi-selected changes, keyed by staged:path
 	selectionAnchor        string
 	decor                  map[string]byte
@@ -49,9 +52,12 @@ type gitState struct {
 	// changesClosed, stashesClosed, and historyClosed are the navigator's
 	// sections folded away; all show by default.
 	changesClosed, stashesClosed, historyClosed bool
-	split                                       float32 // the changes' share of the Git navigator, as a percentage
-	conflictSplit                               float32
-	logSplit                                    float32 // the commits' share of the log's tab, as a percentage
+	// conflictedClosed, stagedClosed, and unstagedClosed fold the changes
+	// groups of a repository shown on its own.
+	conflictedClosed, stagedClosed, unstagedClosed bool
+	split                                          float32 // the changes' share of the Git navigator, as a percentage
+	conflictSplit                                  float32
+	logSplit                                       float32 // the commits' share of the log's tab, as a percentage
 	// upstream is the branch HEAD's tracks, and ahead and behind how
 	// far apart they are; remotes are the repository's, origin first.
 	upstream      string
@@ -160,6 +166,14 @@ func (v *gitDiffTab) diffStates() []*editor.DiffState {
 	switch {
 	case v.state != nil:
 		return []*editor.DiffState{v.state}
+	case v.commit != nil:
+		var out []*editor.DiffState
+		for _, f := range v.commit.files {
+			if f.diff != nil {
+				out = append(out, f.diff)
+			}
+		}
+		return out
 	case v.log != nil && v.log.detail != nil:
 		var out []*editor.DiffState
 		for _, f := range v.log.detail.files {
@@ -271,7 +285,7 @@ func (a *App) startGit() {
 		return
 	}
 	a.git.autoFetch = true
-	if a.cfg.GitAutoDiscover {
+	if a.gitRepositorySelectionEnabled() {
 		a.scanGitRepositories()
 	} else {
 		a.refreshGit()
@@ -287,7 +301,7 @@ func (a *App) startGit() {
 			case <-t.C:
 				a.post.Post(func() {
 					if a.gen == gen {
-						if a.cfg.GitAutoDiscover {
+						if a.gitRepositorySelectionEnabled() {
 							a.scanGitRepositories()
 						}
 						a.refreshGit()
@@ -304,7 +318,7 @@ func (a *App) refreshGit() {
 	}
 	a.refreshGitWorkingCopies()
 	root := a.root
-	if a.cfg.GitAutoDiscover {
+	if a.gitRepositorySelectionEnabled() {
 		if !a.git.repositoriesLoaded {
 			a.scanGitRepositories()
 			return
@@ -399,41 +413,130 @@ func (a *App) refreshGitDiscovery() {
 	a.git.loading, a.git.pending, a.git.busy = false, false, false
 	a.git.autoFetching, a.git.syncing, a.git.stashing = false, "", false
 	a.git.resolvingPath = ""
-	if a.cfg.GitAutoDiscover {
+	if a.gitRepositorySelectionEnabled() {
 		a.git.repositoriesLoaded = false
+		a.git.repositoryLabels = nil
 		a.git.err = ""
 		a.scanGitRepositories()
 		return
 	}
 	a.git.repositories = nil
+	a.git.repositoryLabels = nil
 	a.git.repositoriesLoaded = false
 	a.git.workingCopies = nil
 	a.selectGitRepository("")
 	a.refreshGit()
 }
 
+type repositoryWorkspaceRoot struct {
+	path, realPath, label string
+}
+
+func repositoryLabelsForWorkspace(repositories []string, roots []repositoryWorkspaceRoot) map[string]string {
+	labels := make(map[string]string, len(repositories))
+	for _, repository := range repositories {
+		label := filepath.Base(repository)
+		longest := -1
+		for _, root := range roots {
+			for _, prefix := range []string{root.path, root.realPath} {
+				if prefix == "" {
+					continue
+				}
+				relative, err := filepath.Rel(prefix, repository)
+				if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) || len(prefix) <= longest {
+					continue
+				}
+				switch {
+				case relative == ".":
+					label = root.label
+				case len(roots) > 1:
+					label = filepath.ToSlash(filepath.Join(root.label, relative))
+				default:
+					label = filepath.ToSlash(relative)
+				}
+				longest = len(prefix)
+			}
+		}
+		labels[repository] = label
+	}
+	return labels
+}
+
 func (a *App) scanGitRepositories() {
-	if !a.cfg.GitAutoDiscover || a.root == "" || a.wsCtx == nil || a.git.repositoryScanLoading {
+	if !a.gitRepositorySelectionEnabled() || a.root == "" || a.wsCtx == nil || a.git.repositoryScanLoading {
 		return
 	}
 	a.git.repositoryScanSeq++
 	a.git.repositoryScanLoading = true
 	seq, gen, scopeSeq, ctx, workspaceRoot := a.git.repositoryScanSeq, a.gen, a.git.scopeSeq, a.wsCtx, a.realRoot
+	roots := a.workspaceFolderPaths()
+	workspaceRoots := make([]repositoryWorkspaceRoot, 0, len(a.workspaceFolders))
+	for _, folder := range a.workspaceFolders {
+		workspaceRoots = append(workspaceRoots, repositoryWorkspaceRoot{path: folder.Path, label: a.workspaceFolderLabel(folder.Path)})
+	}
+	autoDiscover := a.cfg.GitAutoDiscover
 	go func() {
-		repositories, err := git.DiscoverRepositories(ctx, workspaceRoot)
+		for i := range workspaceRoots {
+			workspaceRoots[i].realPath = workspaceRoots[i].path
+			if resolved, err := filepath.EvalSymlinks(workspaceRoots[i].path); err == nil {
+				workspaceRoots[i].realPath = resolved
+			}
+		}
+		var repositories []string
+		var err error
+		if len(roots) > 1 {
+			seen := map[string]bool{}
+			for _, folderRoot := range roots {
+				if autoDiscover {
+					found, discoverErr := git.DiscoverRepositories(ctx, folderRoot)
+					if discoverErr != nil {
+						if ctx.Err() != nil {
+							err = ctx.Err()
+							break
+						}
+						continue
+					}
+					for _, root := range found {
+						if !seen[root] {
+							seen[root] = true
+							repositories = append(repositories, root)
+						}
+					}
+				} else {
+					s, syncErr := git.Sync(ctx, folderRoot, false)
+					if syncErr != nil {
+						if ctx.Err() != nil {
+							err = ctx.Err()
+							break
+						}
+						continue
+					}
+					if s.Root != "" && !seen[s.Root] {
+						seen[s.Root] = true
+						repositories = append(repositories, s.Root)
+					}
+				}
+			}
+			slices.Sort(repositories)
+		} else {
+			repositories, err = git.DiscoverRepositories(ctx, workspaceRoot)
+		}
+		labels := repositoryLabelsForWorkspace(repositories, workspaceRoots)
 		a.post.Post(func() {
-			if a.gen != gen || a.git.repositoryScanSeq != seq || a.git.scopeSeq != scopeSeq || !a.cfg.GitAutoDiscover {
+			if a.gen != gen || a.git.repositoryScanSeq != seq || a.git.scopeSeq != scopeSeq || !a.gitRepositorySelectionEnabled() {
 				return
 			}
 			a.git.repositoryScanLoading = false
 			a.git.repositoriesLoaded = true
 			if err != nil {
 				a.git.repositories = nil
+				a.git.repositoryLabels = nil
 				a.git.err = err.Error()
 				a.reconcileGitWorkingCopies()
 				return
 			}
 			a.git.repositories = repositories
+			a.git.repositoryLabels = labels
 			a.reconcileGitWorkingCopies()
 			a.git.err = ""
 			selected := a.git.root
@@ -658,12 +761,12 @@ func (a *App) gitAction(args ...string) {
 			}
 			a.git.busy = false
 			if err != nil {
-				a.note(locales.MsgGit()+err.Error(), true)
+				a.fail(locales.MsgGit() + err.Error())
 			} else {
 				a.git.diffSeq++
 				if args[0] == "commit" {
 					a.git.message = ""
-					a.note(locales.MsgCommittedStagedChanges(), false)
+					a.flash(locales.MsgCommittedStagedChanges())
 				}
 			}
 			a.refreshGit()
@@ -671,12 +774,27 @@ func (a *App) gitAction(args ...string) {
 	}()
 }
 
+// gitFilePath joins the path git reports of a change into its root,
+// false when the report is malformed. Git never reports a path out of
+// its tree, but discarding a change writes or trashes what this joins,
+// so the join is validated rather than trusted.
+func gitFilePath(root, rel string) (string, bool) {
+	if !workspace.ValidRel(rel) {
+		return "", false
+	}
+	p, err := workspace.JoinRel(root, rel)
+	return p, err == nil
+}
+
 func (a *App) openGitFile(ch git.Change) {
 	a.openGitFileIn(a.git.root, ch)
 }
 
 func (a *App) openGitFileIn(root string, ch git.Change) {
-	path := filepath.Join(root, filepath.FromSlash(ch.Path))
+	path, ok := gitFilePath(root, ch.Path)
+	if !ok {
+		return
+	}
 	a.term.maximized = false
 	if root == a.git.root {
 		a.git.diffSeq++
@@ -688,9 +806,13 @@ func (a *App) discardGitChange(ch git.Change) {
 	if a.git.busy || a.git.root == "" || a.deleteConfirm != nil {
 		return
 	}
-	path := workspace.DocPath(a.root, a.realRoot, filepath.Join(a.git.root, filepath.FromSlash(ch.Path)))
+	joined, ok := gitFilePath(a.git.root, ch.Path)
+	if !ok {
+		return
+	}
+	path := workspace.DocPath(a.root, a.realRoot, joined)
 	if d := a.docs[path]; d != nil && d.buf != nil && d.buf.Modified() {
-		a.note(locales.MsgSaveOrCloseTheFileSUnsavedEdits(), true)
+		a.fail(locales.MsgSaveOrCloseTheFileSUnsavedEdits())
 		return
 	}
 	message := locales.DiscardFileQuestion(ch.Path)
@@ -705,7 +827,7 @@ func (a *App) discardGitChange(ch git.Change) {
 			}
 			a.deleteConfirm = nil
 			if d := a.docs[path]; d != nil && d.buf != nil && d.buf.Modified() {
-				a.note(locales.MsgSaveOrCloseTheFileSUnsavedEdits(), true)
+				a.fail(locales.MsgSaveOrCloseTheFileSUnsavedEdits())
 				return
 			}
 			a.git.busy = true
@@ -723,7 +845,7 @@ func (a *App) discardGitChange(ch git.Change) {
 					}
 					a.git.busy = false
 					if err != nil {
-						a.note(locales.MsgCouldNotDiscardGitChanges()+err.Error(), true)
+						a.fail(locales.MsgCouldNotDiscardGitChanges() + err.Error())
 					} else {
 						a.git.diffSeq++
 						if ch.Index == '?' {
@@ -732,7 +854,7 @@ func (a *App) discardGitChange(ch git.Change) {
 							a.reloadDoc(d)
 						}
 						a.refreshDir(filepath.Dir(path))
-						a.quick.files = nil
+						a.quick.files, a.quick.err = nil, nil
 						a.filter.forQuery = ""
 					}
 					a.refreshGit()
@@ -753,9 +875,13 @@ func (a *App) discardGitChanges(chs []git.Change) {
 		return
 	}
 	for _, ch := range chs {
-		path := workspace.DocPath(a.root, a.realRoot, filepath.Join(a.git.root, filepath.FromSlash(ch.Path)))
+		joined, ok := gitFilePath(a.git.root, ch.Path)
+		if !ok {
+			continue
+		}
+		path := workspace.DocPath(a.root, a.realRoot, joined)
 		if d := a.docs[path]; d != nil && d.buf != nil && d.buf.Modified() {
-			a.note(locales.MsgSaveOrCloseTheFileSUnsavedEdits(), true)
+			a.fail(locales.MsgSaveOrCloseTheFileSUnsavedEdits())
 			return
 		}
 	}
@@ -772,7 +898,11 @@ func (a *App) discardGitChanges(chs []git.Change) {
 			go func() {
 				var firstErr error
 				for _, ch := range chs {
-					path := workspace.DocPath(a.root, a.realRoot, filepath.Join(root, filepath.FromSlash(ch.Path)))
+					joined, ok := gitFilePath(root, ch.Path)
+					if !ok {
+						continue
+					}
+					path := workspace.DocPath(a.root, a.realRoot, joined)
 					var err error
 					if ch.Index == '?' {
 						err = trash(path)
@@ -801,10 +931,10 @@ func (a *App) discardGitChanges(chs []git.Change) {
 					}
 					a.git.busy = false
 					if firstErr != nil {
-						a.note(locales.MsgCouldNotDiscardGitChanges()+firstErr.Error(), true)
+						a.fail(locales.MsgCouldNotDiscardGitChanges() + firstErr.Error())
 					} else {
 						a.git.diffSeq++
-						a.quick.files = nil
+						a.quick.files, a.quick.err = nil, nil
 						a.filter.forQuery = ""
 					}
 					a.refreshGit()
@@ -924,14 +1054,19 @@ func (a *App) stageGitChanges(staged bool, changes []git.Change) {
 	}
 }
 
-func (a *App) stageAllGitChanges(staged bool) {
-	var changes []git.Change
-	for _, ch := range a.git.changes {
+// gitChangesInSection are the changes of a staged or unstaged section.
+func gitChangesInSection(changes []git.Change, staged bool) []git.Change {
+	var out []git.Change
+	for _, ch := range changes {
 		if gitChangeInSection(ch, staged) {
-			changes = append(changes, ch)
+			out = append(out, ch)
 		}
 	}
-	a.stageGitChanges(staged, changes)
+	return out
+}
+
+func (a *App) stageAllGitChanges(staged bool) {
+	a.stageGitChanges(staged, gitChangesInSection(a.git.changes, staged))
 }
 
 func (a *App) showGitDiff(ch git.Change, staged bool) {
@@ -986,11 +1121,11 @@ func (a *App) showGitDiffInRepository(root string, ch git.Change, staged bool, t
 				return
 			}
 			if err != nil {
-				a.note(locales.MsgGitDiff()+err.Error(), true)
+				a.fail(locales.MsgGitDiff() + err.Error())
 				return
 			}
 			if view.file.OldName == "" && view.file.NewName == "" {
-				a.note(locales.MsgNoTextDiffAvailableFor()+ch.Path, true)
+				a.fail(locales.MsgNoTextDiffAvailableFor() + ch.Path)
 				return
 			}
 			v := &gitDiffTab{name: ch.Path, root: root, staged: staged, change: true}
@@ -1011,10 +1146,10 @@ func (a *App) showGitDiffInRepository(root string, ch git.Change, staged bool, t
 }
 
 func (a *App) gitNavigator(c *ui.Context) {
-	if a.git.root == "" && !a.cfg.GitAutoDiscover {
-		msg := "Looking for a Git repository…"
+	if a.git.root == "" && !a.gitRepositorySelectionEnabled() {
+		msg := locales.GitLookingForRepository()
 		if a.git.err != "" {
-			msg = "No Git repository found, or Git is unavailable."
+			msg = locales.GitNoRepositoryFound()
 		}
 		ui.Text(c, msg).TextColor(colors(c).Muted).FontSize(12).Padding(12, 10).Tooltip(a.git.err)
 		return
@@ -1029,12 +1164,12 @@ func (a *App) gitNavigator(c *ui.Context) {
 		return
 	}
 	if a.git.root == "" {
-		msg := "Looking for a Git repository…"
-		if a.cfg.GitAutoDiscover && len(a.git.repositories) > 0 {
+		msg := locales.GitLookingForRepository()
+		if a.gitRepositorySelectionEnabled() && len(a.git.repositories) > 0 {
 			msg = locales.GitSelectRepositoryToSeeChanges()
 		}
 		if a.git.err != "" {
-			msg = "No Git repository found, or Git is unavailable."
+			msg = locales.GitNoRepositoryFound()
 		}
 		ui.Text(c, msg).TextColor(colors(c).Muted).FontSize(12).Padding(12, 10).Tooltip(a.git.err)
 		return
@@ -1075,21 +1210,27 @@ func (a *App) gitNavigator(c *ui.Context) {
 									Padding(gitSidebarEmptyInset, gitSidebarTextInset).SingleLine().Ellipsis("…").MinWidth(0)
 							}
 							if conflicts > 0 {
-								a.gitSection(c, gitConflictText("gitConflictedFiles"), conflicts)
-								for _, ch := range a.git.changes {
-									if ch.Conflicted() {
-										a.gitConflictRow(c, ch)
-									}
+								a.gitSection(c, "git-section:conflicted", gitConflictText("gitConflictedFiles"), conflicts, &a.git.conflictedClosed, nil)
+								if !a.git.conflictedClosed {
+									a.gitChangeRows(c, a.git.root, nil, a.git.changes, gitChangeTreeSection{conflicted: true})
 								}
 							}
 							if staged > 0 {
-								a.gitSection(c, locales.MsgStagedChanges(), staged)
+								a.gitSection(c, "git-section:staged", locales.MsgStagedChanges(), staged, &a.git.stagedClosed, func() {
+									a.gitSectionActions(c, a.git.root, nil, a.git.changes, true, a.git.busy)
+								})
 							}
-							a.gitRows(c, true)
-							if unstaged > 0 && (staged > 0 || conflicts > 0) {
-								a.gitSection(c, locales.MsgChanges(), unstaged)
+							if !a.git.stagedClosed {
+								a.gitRows(c, true)
 							}
-							a.gitRows(c, false)
+							if unstaged > 0 {
+								a.gitSection(c, "git-section:unstaged", locales.MsgUnstagedChanges(), unstaged, &a.git.unstagedClosed, func() {
+									a.gitSectionActions(c, a.git.root, nil, a.git.changes, false, a.git.busy)
+								})
+							}
+							if !a.git.unstagedClosed {
+								a.gitRows(c, false)
+							}
 						}
 					}
 					a.stashRows(c)
@@ -1133,13 +1274,145 @@ func (a *App) gitNavigator(c *ui.Context) {
 	}
 }
 
-// gitRows lists the staged or unstaged changes in their original order.
+// gitRows lists the staged or unstaged changes as a tree of files and
+// folders, folders first and each level in name order.
 func (a *App) gitRows(c *ui.Context, staged bool) {
-	for _, ch := range a.git.changes {
-		if gitChangeInSection(ch, staged) {
-			a.gitRow(c, ch, staged)
+	a.gitChangeRows(c, a.git.root, nil, a.git.changes, gitChangeTreeSection{staged: staged})
+}
+
+// gitChangeTreeSection is the section of changes a tree shows: staged,
+// unstaged, or the conflicted files.
+type gitChangeTreeSection struct {
+	staged, conflicted bool
+}
+
+func (s gitChangeTreeSection) name() string {
+	switch {
+	case s.conflicted:
+		return "conflicted"
+	case s.staged:
+		return "staged"
+	}
+	return "unstaged"
+}
+
+func (s gitChangeTreeSection) includes(ch git.Change) bool {
+	if s.conflicted {
+		return ch.Conflicted()
+	}
+	return gitChangeInSection(ch, s.staged)
+}
+
+func (a *App) gitChangeRows(c *ui.Context, root string, workingCopy *gitWorkingCopy, changes []git.Change, section gitChangeTreeSection) {
+	if a.git.changesFlat {
+		a.gitChangeListRows(c, root, workingCopy, changes, section)
+		return
+	}
+	a.gitChangeTreeRows(c, root, workingCopy, changes, section)
+}
+
+func (a *App) gitChangeListRows(c *ui.Context, root string, workingCopy *gitWorkingCopy, changes []git.Change, section gitChangeTreeSection) {
+	for _, change := range changes {
+		if !section.includes(change) {
+			continue
+		}
+		name := filepath.Base(change.Path)
+		if section.conflicted {
+			a.gitConflictRowIn(c, root, workingCopy, change, 0, name, true)
+		} else {
+			a.gitRowIn(c, root, workingCopy, change, section.staged, 0, name, true)
 		}
 	}
+}
+
+func (a *App) gitChangeTreeRows(c *ui.Context, root string, workingCopy *gitWorkingCopy, changes []git.Change, section gitChangeTreeSection) {
+	folded := a.git.foldedChanges
+	if workingCopy != nil {
+		folded = workingCopy.foldedChanges
+	}
+	shown := make([]git.Change, 0, len(changes))
+	for _, change := range changes {
+		if section.includes(change) {
+			shown = append(shown, change)
+		}
+	}
+	key := func(path string) string {
+		return section.name() + "\x00" + root + "\x00" + path
+	}
+	busy := a.git.busy
+	if workingCopy != nil {
+		busy = workingCopy.busy || root == a.git.root && a.git.busy
+	}
+	walkPathTree(buildPathTree(shown, func(ch git.Change) string { return ch.Path }), func(path string) bool {
+		return folded[key(path)]
+	}, func(node *pathTreeNode[git.Change], depth int) {
+		if node.leaf {
+			if section.conflicted {
+				a.gitConflictRowIn(c, root, workingCopy, node.item, depth, node.name, false)
+			} else {
+				a.gitRowIn(c, root, workingCopy, node.item, section.staged, depth, node.name, false)
+			}
+			return
+		}
+		foldedKey := key(node.path)
+		closed := folded[foldedKey]
+		var discard func()
+		if !section.staged && !section.conflicted {
+			if targets := pathTreeItems(node); len(targets) > 0 {
+				discard = func() {
+					if workingCopy != nil {
+						a.discardGitWorkingCopyChanges(root, targets)
+					} else {
+						a.discardGitChanges(targets)
+					}
+				}
+			}
+		}
+		a.gitFolderRow(c, "git-folder:"+foldedKey, node.name, node.path, depth, closed, busy, discard, func() {
+			a.toggleGitChangeFolder(workingCopy, foldedKey)
+		})
+	})
+}
+
+func (a *App) toggleGitChangeFolder(workingCopy *gitWorkingCopy, key string) {
+	folded := &a.git.foldedChanges
+	if workingCopy != nil {
+		folded = &workingCopy.foldedChanges
+	}
+	if *folded == nil {
+		*folded = map[string]bool{}
+	}
+	if (*folded)[key] {
+		delete(*folded, key)
+	} else {
+		(*folded)[key] = true
+	}
+}
+
+func (a *App) gitFolderRow(c *ui.Context, key, name, path string, depth int, closed, busy bool, discard, toggle func()) {
+	row := ui.Row(c.Key(key)).FillWidth().Height(gitSidebarRowHeight).
+		PaddingStart(treeInset(gitChangesInset, depth)).
+		Gap(4).Radius(4).AlignItems(ui.Center)
+	if row.Hovered() {
+		row.Background(colors(c).Pill)
+	}
+	row.Children(func() {
+		// The tree item is the button, so its actions are siblings and stay
+		// in the accessibility tree; a tree item's children are tree rows.
+		b := ui.ButtonBase(c).Label(name).Description(filepath.ToSlash(path)).
+			Role(ui.RoleTreeItem).Level(depth + 1).Expanded(!closed).
+			Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Start).
+			Gap(4).Padding(0).KeepFocus().OnClick(toggle)
+		b.Children(func() {
+			treeChevron(c, !closed)
+			treeLabel(c, treeLabelOptions{Name: name, Dir: true, Open: !closed, IconSize: 15, FontSize: gitSidebarRowLabelSize})
+		})
+		if row.Hovered() && discard != nil {
+			if glyphButton(c, icGitDiscard, locales.Catalog.Format(i18n.Locale(), "msgDiscardChangesS", map[string]any{"path": path}), locales.DiscardChanges(), false, busy).Clicked() {
+				discard()
+			}
+		}
+	})
 }
 
 func gitFileNameAndPath(c *ui.Context, path, oldPath string, fontSize float32) {
@@ -1152,26 +1425,58 @@ func gitFileNameAndPath(c *ui.Context, path, oldPath string, fontSize float32) {
 		ui.Text(c, filepath.Base(path)).FontSize(fontSize).SingleLine().Ellipsis("…").TruncateMiddle().
 			MinWidth(0).MaxWidthPercent(100).Shrink(0)
 		if dir := filepath.Dir(path); dir != "." {
-			ui.Text(c, "\u00a0"+filepath.ToSlash(dir)).FontSize(10).TextColor(colors(c).Dim).SingleLine().Ellipsis("…").
+			ui.Text(c, "\u00a0"+filepath.ToSlash(dir)).FontSize(11).TextColor(colors(c).Dim).SingleLine().Ellipsis("…").
 				TruncateMiddle().MinWidth(0).Shrink(1)
 		}
 	})
 }
 
-func (a *App) gitSection(c *ui.Context, name string, count int) {
-	ui.Row(c).FillWidth().Height(gitSidebarRowHeight).Padding(0, sidebarInset+gitSidebarTreeIndent).
-		Gap(gitSidebarColumnGap).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(gitSidebarIconColumn, 1).Shrink(0)
-		gitSidebarGroupLabel(c, name)
-		gitSidebarCount(c, count)
-	})
+func (a *App) gitSection(c *ui.Context, key, name string, count int, closed *bool, actions func()) {
+	a.gitDisclosureRow(c, key, name, count, closed, actions, gitSidebarRowHeight, gitSectionInset, sidebarInset, false)
 }
 
-func (a *App) gitRow(c *ui.Context, ch git.Change, staged bool) {
-	a.gitRowIn(c, a.git.root, nil, ch, staged)
+// gitChangesViewButton switches the changes between a tree of folders
+// and a flat list.
+func (a *App) gitChangesViewButton(c *ui.Context) {
+	icon, label := icList, locales.MsgListView()
+	if a.git.changesFlat {
+		icon, label = icOutline, locales.MsgTreeView()
+	}
+	if glyphButton(c, icon, label, label, false, false).Clicked() {
+		a.git.changesFlat = !a.git.changesFlat
+	}
 }
 
-func (a *App) gitRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, ch git.Change, staged bool) {
+// gitSectionActions holds a changes section's bulk actions: stage or
+// unstage all of its changes, and discard all the unstaged ones.
+func (a *App) gitSectionActions(c *ui.Context, root string, workingCopy *gitWorkingCopy, changes []git.Change, staged, busy bool) {
+	stage := func(staged bool) {
+		if workingCopy != nil {
+			a.stageAllGitWorkingCopyChanges(root, staged)
+		} else {
+			a.stageAllGitChanges(staged)
+		}
+	}
+	if staged {
+		if glyphButton(c, icMinus, locales.MsgUnstageAllChanges(), locales.MsgUnstageAllChanges(), false, busy).Clicked() {
+			stage(true)
+		}
+		return
+	}
+	if glyphButton(c, icPlus, locales.MsgStageAllChanges(), locales.MsgStageAllChanges(), false, busy).Clicked() {
+		stage(false)
+	}
+	if glyphButton(c, icGitDiscard, locales.MsgDiscardAllChanges(), locales.MsgDiscardAllChanges(), false, busy).Clicked() {
+		targets := gitChangesInSection(changes, false)
+		if workingCopy != nil {
+			a.discardGitWorkingCopyChanges(root, targets)
+		} else {
+			a.discardGitChanges(targets)
+		}
+	}
+}
+
+func (a *App) gitRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, ch git.Change, staged bool, depth int, name string, showPath bool) {
 	label, action := locales.MsgUnstaged(), locales.MsgStage()
 	if staged {
 		label, action = locales.MsgStaged(), locales.MsgUnstage()
@@ -1184,7 +1489,7 @@ func (a *App) gitRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, 
 	changeKey := gitChangeKey(staged, ch.Path)
 	tabKey := a.gitChangeTabKey(root, ch, staged)
 	container := ui.Row(c.Key(fmt.Sprintf("%t:%s", staged, ch.Path))).FillWidth().Height(gitSidebarRowHeight).
-		Padding(0, sidebarInset+gitSidebarTreeIndent).Gap(2).Radius(4).AlignItems(ui.Center)
+		PaddingStart(treeInset(gitChangesInset, depth)).Gap(2).Radius(4).AlignItems(ui.Center)
 	hovered := container.Hovered()
 	if selected[changeKey] {
 		container.Background(colors(c).SelectedRow)
@@ -1197,9 +1502,14 @@ func (a *App) gitRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, 
 		row := ui.ButtonBase(c).Label(label+locales.MsgDiff()+ch.Path).Tooltip(ch.Path).Grow(1).Shrink(1).MinWidth(0).Padding(2, 0).Radius(4)
 		row.Drag(&tabDrag{change: &ch, staged: staged, root: root})
 		row.Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				fileIcon(c, filepath.Base(ch.Path), 15)
-				gitFileNameAndPath(c, ch.Path, "", gitSidebarRowLabelSize)
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				if showPath {
+					fileIcon(c, name, 15)
+					gitFileNameAndPath(c, ch.Path, "", gitSidebarRowLabelSize)
+				} else {
+					treeArrowSpace(c)
+					treeLabel(c, treeLabelOptions{Name: name, IconSize: 15, FontSize: gitSidebarRowLabelSize})
+				}
 			})
 		})
 		mods := row.ClickModifiers()
@@ -1332,10 +1642,10 @@ func (a *App) lineCountsIn(c *ui.Context, path string, staged bool, counts [2]ma
 	}
 	ui.Row(c).Gap(4).Shrink(0).Children(func() {
 		if f.Added > 0 {
-			ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(10).TextColor(a.gitStatusColor('A')).SingleLine()
+			ui.Text(c, fmt.Sprintf("+%d", f.Added)).FontSize(11).TextColor(a.gitStatusColor('A')).SingleLine()
 		}
 		if f.Deleted > 0 {
-			ui.Text(c, fmt.Sprintf("−%d", f.Deleted)).FontSize(10).TextColor(a.gitStatusColor('D')).SingleLine()
+			ui.Text(c, fmt.Sprintf("−%d", f.Deleted)).FontSize(11).TextColor(a.gitStatusColor('D')).SingleLine()
 		}
 	})
 }

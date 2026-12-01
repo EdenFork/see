@@ -1,7 +1,6 @@
 package app
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -47,19 +46,11 @@ func compileHiddenNameRules(names, pattern string) *hiddenNameRules {
 	return rules
 }
 
-func (a *App) hiddenPath(path string) bool {
-	rules := a.hiddenRules()
-	if rules == nil || (len(rules.exact) == 0 && len(rules.regexps) == 0) {
+func (rules *hiddenNameRules) matches(slashRel string) bool {
+	if slashRel == "." || (len(rules.exact) == 0 && len(rules.regexps) == 0) {
 		return false
 	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(a.root, path)
-	}
-	rel, err := filepath.Rel(a.root, path)
-	if err != nil || rel == "." {
-		return false
-	}
-	for name := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+	for name := range strings.SplitSeq(slashRel, "/") {
 		if rules.exact[name] {
 			return true
 		}

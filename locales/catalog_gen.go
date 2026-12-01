@@ -158,6 +158,48 @@ func (msgs Messages) GitSelectRepositoryToSeeChanges() string {
 	return Catalog.Format(msgs.locale, "gitSelectRepositoryToSeeChanges", nil)
 }
 
+// WorkspaceRequiresBeta says "Multi-root workspaces are a beta feature. Enable them in Settings > Beta Features."
+// in the language the app shows.
+func WorkspaceRequiresBeta() string { return In(i18n.Locale()).WorkspaceRequiresBeta() }
+
+// WorkspaceRequiresBeta says "Multi-root workspaces are a beta feature. Enable them in Settings > Beta Features."
+// in the language of msgs.
+func (msgs Messages) WorkspaceRequiresBeta() string {
+	return Catalog.Format(msgs.locale, "workspaceRequiresBeta", nil)
+}
+
+// WorkspaceAddFolder says "Add Folder to Workspace…"
+// in the language the app shows.
+func WorkspaceAddFolder() string { return In(i18n.Locale()).WorkspaceAddFolder() }
+
+// WorkspaceAddFolder says "Add Folder to Workspace…"
+// in the language of msgs.
+func (msgs Messages) WorkspaceAddFolder() string {
+	return Catalog.Format(msgs.locale, "workspaceAddFolder", nil)
+}
+
+// WorkspaceUpdateFailed says "Could not update workspace file “{path}”: {reason}"
+// in the language the app shows.
+func WorkspaceUpdateFailed(path string, reason string) string {
+	return In(i18n.Locale()).WorkspaceUpdateFailed(path, reason)
+}
+
+// WorkspaceUpdateFailed says "Could not update workspace file “{path}”: {reason}"
+// in the language of msgs.
+func (msgs Messages) WorkspaceUpdateFailed(path string, reason string) string {
+	return Catalog.Format(msgs.locale, "workspaceUpdateFailed", map[string]any{"path": path, "reason": reason})
+}
+
+// WorkspaceRemoveFolder says "Remove Folder from Workspace"
+// in the language the app shows.
+func WorkspaceRemoveFolder() string { return In(i18n.Locale()).WorkspaceRemoveFolder() }
+
+// WorkspaceRemoveFolder says "Remove Folder from Workspace"
+// in the language of msgs.
+func (msgs Messages) WorkspaceRemoveFolder() string {
+	return Catalog.Format(msgs.locale, "workspaceRemoveFolder", nil)
+}
+
 // CommandToggleReaderMode says "Toggle Reader Mode"
 // in the language the app shows.
 func CommandToggleReaderMode() string { return In(i18n.Locale()).CommandToggleReaderMode() }
@@ -1100,6 +1142,36 @@ func LocalHistoryCurrentUnsaved() string { return In(i18n.Locale()).LocalHistory
 // in the language of msgs.
 func (msgs Messages) LocalHistoryCurrentUnsaved() string {
 	return Catalog.Format(msgs.locale, "localHistoryCurrentUnsaved", nil)
+}
+
+// LocalHistoryCorrupt says "This snapshot is corrupt and cannot be restored."
+// in the language the app shows.
+func LocalHistoryCorrupt() string { return In(i18n.Locale()).LocalHistoryCorrupt() }
+
+// LocalHistoryCorrupt says "This snapshot is corrupt and cannot be restored."
+// in the language of msgs.
+func (msgs Messages) LocalHistoryCorrupt() string {
+	return Catalog.Format(msgs.locale, "localHistoryCorrupt", nil)
+}
+
+// LocalHistoryCorruptDetail says "Its stored content no longer matches the digest recorded when it was written."
+// in the language the app shows.
+func LocalHistoryCorruptDetail() string { return In(i18n.Locale()).LocalHistoryCorruptDetail() }
+
+// LocalHistoryCorruptDetail says "Its stored content no longer matches the digest recorded when it was written."
+// in the language of msgs.
+func (msgs Messages) LocalHistoryCorruptDetail() string {
+	return Catalog.Format(msgs.locale, "localHistoryCorruptDetail", nil)
+}
+
+// LocalHistoryCorruptTag says "corrupt"
+// in the language the app shows.
+func LocalHistoryCorruptTag() string { return In(i18n.Locale()).LocalHistoryCorruptTag() }
+
+// LocalHistoryCorruptTag says "corrupt"
+// in the language of msgs.
+func (msgs Messages) LocalHistoryCorruptTag() string {
+	return Catalog.Format(msgs.locale, "localHistoryCorruptTag", nil)
 }
 
 // LocalHistoryNoSnapshots says "No local snapshots yet"
@@ -2298,13 +2370,13 @@ func (msgs Messages) CommandShowQuickHelp() string {
 	return Catalog.Format(msgs.locale, "commandShowQuickHelp", nil)
 }
 
-// CommandToggleQuickHelpInspector says "Toggle Quick Help Inspector"
+// CommandToggleQuickHelpInspector says "Quick Help Inspector"
 // in the language the app shows.
 func CommandToggleQuickHelpInspector() string {
 	return In(i18n.Locale()).CommandToggleQuickHelpInspector()
 }
 
-// CommandToggleQuickHelpInspector says "Toggle Quick Help Inspector"
+// CommandToggleQuickHelpInspector says "Quick Help Inspector"
 // in the language of msgs.
 func (msgs Messages) CommandToggleQuickHelpInspector() string {
 	return Catalog.Format(msgs.locale, "commandToggleQuickHelpInspector", nil)
@@ -2522,11 +2594,11 @@ func (msgs Messages) InspectorPane() string {
 	return Catalog.Format(msgs.locale, "inspectorPane", nil)
 }
 
-// InspectorShowTip says "Show or hide the Quick Help inspector (Alt+Cmd+I)"
+// InspectorShowTip says "Quick Help inspector (Alt+Cmd+I)"
 // in the language the app shows.
 func InspectorShowTip() string { return In(i18n.Locale()).InspectorShowTip() }
 
-// InspectorShowTip says "Show or hide the Quick Help inspector (Alt+Cmd+I)"
+// InspectorShowTip says "Quick Help inspector (Alt+Cmd+I)"
 // in the language of msgs.
 func (msgs Messages) InspectorShowTip() string {
 	return Catalog.Format(msgs.locale, "inspectorShowTip", nil)
@@ -3062,6 +3134,46 @@ func ProblemsTrust() string { return In(i18n.Locale()).ProblemsTrust() }
 // in the language of msgs.
 func (msgs Messages) ProblemsTrust() string {
 	return Catalog.Format(msgs.locale, "problemsTrust", nil)
+}
+
+// ProblemsTrustWorkspace says "Trust all workspace folders to run language servers."
+// in the language the app shows.
+func ProblemsTrustWorkspace() string { return In(i18n.Locale()).ProblemsTrustWorkspace() }
+
+// ProblemsTrustWorkspace says "Trust all workspace folders to run language servers."
+// in the language of msgs.
+func (msgs Messages) ProblemsTrustWorkspace() string {
+	return Catalog.Format(msgs.locale, "problemsTrustWorkspace", nil)
+}
+
+// TrustWorkspaceLead says "Trust this workspace to run language servers?"
+// in the language the app shows.
+func TrustWorkspaceLead() string { return In(i18n.Locale()).TrustWorkspaceLead() }
+
+// TrustWorkspaceLead says "Trust this workspace to run language servers?"
+// in the language of msgs.
+func (msgs Messages) TrustWorkspaceLead() string {
+	return Catalog.Format(msgs.locale, "trustWorkspaceLead", nil)
+}
+
+// TrustWorkspace says "Trust Workspace"
+// in the language the app shows.
+func TrustWorkspace() string { return In(i18n.Locale()).TrustWorkspace() }
+
+// TrustWorkspace says "Trust Workspace"
+// in the language of msgs.
+func (msgs Messages) TrustWorkspace() string {
+	return Catalog.Format(msgs.locale, "trustWorkspace", nil)
+}
+
+// TrustWorkspaceSearchSymbols says "Trust workspace to search symbols"
+// in the language the app shows.
+func TrustWorkspaceSearchSymbols() string { return In(i18n.Locale()).TrustWorkspaceSearchSymbols() }
+
+// TrustWorkspaceSearchSymbols says "Trust workspace to search symbols"
+// in the language of msgs.
+func (msgs Messages) TrustWorkspaceSearchSymbols() string {
+	return Catalog.Format(msgs.locale, "trustWorkspaceSearchSymbols", nil)
 }
 
 // ProblemsStarting says "Starting project diagnostics…"
@@ -3884,6 +3996,26 @@ func (msgs Messages) Appearance() string {
 	return Catalog.Format(msgs.locale, "appearance", nil)
 }
 
+// SidebarVibrancy says "Sidebar Vibrancy"
+// in the language the app shows.
+func SidebarVibrancy() string { return In(i18n.Locale()).SidebarVibrancy() }
+
+// SidebarVibrancy says "Sidebar Vibrancy"
+// in the language of msgs.
+func (msgs Messages) SidebarVibrancy() string {
+	return Catalog.Format(msgs.locale, "sidebarVibrancy", nil)
+}
+
+// SidebarVibrancyDescription says "Show the system material behind the sidebar."
+// in the language the app shows.
+func SidebarVibrancyDescription() string { return In(i18n.Locale()).SidebarVibrancyDescription() }
+
+// SidebarVibrancyDescription says "Show the system material behind the sidebar."
+// in the language of msgs.
+func (msgs Messages) SidebarVibrancyDescription() string {
+	return Catalog.Format(msgs.locale, "sidebarVibrancyDescription", nil)
+}
+
 // Light says "Light"
 // in the language the app shows.
 func Light() string { return In(i18n.Locale()).Light() }
@@ -4440,6 +4572,16 @@ func (msgs Messages) MsgCouldNotSave() string {
 	return Catalog.Format(msgs.locale, "msgCouldNotSave", nil)
 }
 
+// MsgCouldNotSaveSettings says "Could not save settings: "
+// in the language the app shows.
+func MsgCouldNotSaveSettings() string { return In(i18n.Locale()).MsgCouldNotSaveSettings() }
+
+// MsgCouldNotSaveSettings says "Could not save settings: "
+// in the language of msgs.
+func (msgs Messages) MsgCouldNotSaveSettings() string {
+	return Catalog.Format(msgs.locale, "msgCouldNotSaveSettings", nil)
+}
+
 // MsgTheFileChangedOnDiskReviewItBefore says "The file changed on disk. Review it before choosing Overwrite."
 // in the language the app shows.
 func MsgTheFileChangedOnDiskReviewItBefore() string {
@@ -4774,6 +4916,18 @@ func (msgs Messages) MsgNoMatches() string {
 	return Catalog.Format(msgs.locale, "msgNoMatches", nil)
 }
 
+// MsgOnlyTheFirstCountFilesAreListed says "Only the first {count} files are listed — type more of the name."
+// in the language the app shows.
+func MsgOnlyTheFirstCountFilesAreListed(count string) string {
+	return In(i18n.Locale()).MsgOnlyTheFirstCountFilesAreListed(count)
+}
+
+// MsgOnlyTheFirstCountFilesAreListed says "Only the first {count} files are listed — type more of the name."
+// in the language of msgs.
+func (msgs Messages) MsgOnlyTheFirstCountFilesAreListed(count string) string {
+	return Catalog.Format(msgs.locale, "msgOnlyTheFirstCountFilesAreListed", map[string]any{"count": count})
+}
+
 // MsgImagePreviewArea says "Image preview area"
 // in the language the app shows.
 func MsgImagePreviewArea() string { return In(i18n.Locale()).MsgImagePreviewArea() }
@@ -4914,11 +5068,11 @@ func (msgs Messages) MsgAskBeforeClosing() string {
 	return Catalog.Format(msgs.locale, "msgAskBeforeClosing", nil)
 }
 
-// MsgGitStatusInTheNavigator says "Git status in the navigator"
+// MsgGitStatusInTheNavigator says "Show Git status"
 // in the language the app shows.
 func MsgGitStatusInTheNavigator() string { return In(i18n.Locale()).MsgGitStatusInTheNavigator() }
 
-// MsgGitStatusInTheNavigator says "Git status in the navigator"
+// MsgGitStatusInTheNavigator says "Show Git status"
 // in the language of msgs.
 func (msgs Messages) MsgGitStatusInTheNavigator() string {
 	return Catalog.Format(msgs.locale, "msgGitStatusInTheNavigator", nil)
@@ -4988,13 +5142,13 @@ func (msgs Messages) HiddenNamePatternError(line string) string {
 	return Catalog.Format(msgs.locale, "hiddenNamePatternError", map[string]any{"line": line})
 }
 
-// MsgHideMatchingFilesAndFoldersInTheProject says "Hide matching files and folders in the project navigator. Separate names with commas."
+// MsgHideMatchingFilesAndFoldersInTheProject says "Hide matching files and folders in the project. Separate names with commas."
 // in the language the app shows.
 func MsgHideMatchingFilesAndFoldersInTheProject() string {
 	return In(i18n.Locale()).MsgHideMatchingFilesAndFoldersInTheProject()
 }
 
-// MsgHideMatchingFilesAndFoldersInTheProject says "Hide matching files and folders in the project navigator. Separate names with commas."
+// MsgHideMatchingFilesAndFoldersInTheProject says "Hide matching files and folders in the project. Separate names with commas."
 // in the language of msgs.
 func (msgs Messages) MsgHideMatchingFilesAndFoldersInTheProject() string {
 	return Catalog.Format(msgs.locale, "msgHideMatchingFilesAndFoldersInTheProject", nil)
@@ -6800,41 +6954,41 @@ func (msgs Messages) MsgNoFontsFound() string {
 	return Catalog.Format(msgs.locale, "msgNoFontsFound", nil)
 }
 
-// MsgNavigator says "Navigator"
+// MsgNavigator says "Sidebar"
 // in the language the app shows.
 func MsgNavigator() string { return In(i18n.Locale()).MsgNavigator() }
 
-// MsgNavigator says "Navigator"
+// MsgNavigator says "Sidebar"
 // in the language of msgs.
 func (msgs Messages) MsgNavigator() string {
 	return Catalog.Format(msgs.locale, "msgNavigator", nil)
 }
 
-// MsgProjectNavigator says "Project Navigator"
+// MsgProjectNavigator says "Project"
 // in the language the app shows.
 func MsgProjectNavigator() string { return In(i18n.Locale()).MsgProjectNavigator() }
 
-// MsgProjectNavigator says "Project Navigator"
+// MsgProjectNavigator says "Project"
 // in the language of msgs.
 func (msgs Messages) MsgProjectNavigator() string {
 	return Catalog.Format(msgs.locale, "msgProjectNavigator", nil)
 }
 
-// MsgFindNavigator says "Find Navigator"
+// MsgFindNavigator says "Find"
 // in the language the app shows.
 func MsgFindNavigator() string { return In(i18n.Locale()).MsgFindNavigator() }
 
-// MsgFindNavigator says "Find Navigator"
+// MsgFindNavigator says "Find"
 // in the language of msgs.
 func (msgs Messages) MsgFindNavigator() string {
 	return Catalog.Format(msgs.locale, "msgFindNavigator", nil)
 }
 
-// MsgGitNavigator says "Git Navigator"
+// MsgGitNavigator says "Git"
 // in the language the app shows.
 func MsgGitNavigator() string { return In(i18n.Locale()).MsgGitNavigator() }
 
-// MsgGitNavigator says "Git Navigator"
+// MsgGitNavigator says "Git"
 // in the language of msgs.
 func (msgs Messages) MsgGitNavigator() string {
 	return Catalog.Format(msgs.locale, "msgGitNavigator", nil)
@@ -6918,6 +7072,16 @@ func MsgUnstageAllChanges() string { return In(i18n.Locale()).MsgUnstageAllChang
 // in the language of msgs.
 func (msgs Messages) MsgUnstageAllChanges() string {
 	return Catalog.Format(msgs.locale, "msgUnstageAllChanges", nil)
+}
+
+// MsgDiscardAllChanges says "Discard All Changes"
+// in the language the app shows.
+func MsgDiscardAllChanges() string { return In(i18n.Locale()).MsgDiscardAllChanges() }
+
+// MsgDiscardAllChanges says "Discard All Changes"
+// in the language of msgs.
+func (msgs Messages) MsgDiscardAllChanges() string {
+	return Catalog.Format(msgs.locale, "msgDiscardAllChanges", nil)
 }
 
 // MsgStashChanges says "Stash Changes"
@@ -7254,6 +7418,16 @@ func MsgStagedChanges() string { return In(i18n.Locale()).MsgStagedChanges() }
 // in the language of msgs.
 func (msgs Messages) MsgStagedChanges() string {
 	return Catalog.Format(msgs.locale, "msgStagedChanges", nil)
+}
+
+// MsgUnstagedChanges says "Unstaged Changes"
+// in the language the app shows.
+func MsgUnstagedChanges() string { return In(i18n.Locale()).MsgUnstagedChanges() }
+
+// MsgUnstagedChanges says "Unstaged Changes"
+// in the language of msgs.
+func (msgs Messages) MsgUnstagedChanges() string {
+	return Catalog.Format(msgs.locale, "msgUnstagedChanges", nil)
 }
 
 // MsgChanges says "Changes"
@@ -8386,13 +8560,13 @@ func (msgs Messages) MsgNoEditor() string {
 	return Catalog.Format(msgs.locale, "msgNoEditor", nil)
 }
 
-// MsgChooseAFileInTheNavigatorOrPress says "Choose a file in the navigator, or press "
+// MsgChooseAFileInTheNavigatorOrPress says "Choose a file in the sidebar, or press "
 // in the language the app shows.
 func MsgChooseAFileInTheNavigatorOrPress() string {
 	return In(i18n.Locale()).MsgChooseAFileInTheNavigatorOrPress()
 }
 
-// MsgChooseAFileInTheNavigatorOrPress says "Choose a file in the navigator, or press "
+// MsgChooseAFileInTheNavigatorOrPress says "Choose a file in the sidebar, or press "
 // in the language of msgs.
 func (msgs Messages) MsgChooseAFileInTheNavigatorOrPress() string {
 	return Catalog.Format(msgs.locale, "msgChooseAFileInTheNavigatorOrPress", nil)
@@ -8458,18 +8632,6 @@ func MsgUncommittedChanges() string { return In(i18n.Locale()).MsgUncommittedCha
 // in the language of msgs.
 func (msgs Messages) MsgUncommittedChanges() string {
 	return Catalog.Format(msgs.locale, "msgUncommittedChanges", nil)
-}
-
-// MsgThatCommitIsFurtherBackThanTheHistory says "That commit is further back than the history read so far."
-// in the language the app shows.
-func MsgThatCommitIsFurtherBackThanTheHistory() string {
-	return In(i18n.Locale()).MsgThatCommitIsFurtherBackThanTheHistory()
-}
-
-// MsgThatCommitIsFurtherBackThanTheHistory says "That commit is further back than the history read so far."
-// in the language of msgs.
-func (msgs Messages) MsgThatCommitIsFurtherBackThanTheHistory() string {
-	return Catalog.Format(msgs.locale, "msgThatCommitIsFurtherBackThanTheHistory", nil)
 }
 
 // MsgCouldNotLocateTheApplication says "Could not locate the application: "
@@ -8588,6 +8750,16 @@ func MsgNewWindow() string { return In(i18n.Locale()).MsgNewWindow() }
 // in the language of msgs.
 func (msgs Messages) MsgNewWindow() string {
 	return Catalog.Format(msgs.locale, "msgNewWindow", nil)
+}
+
+// MsgMergeAllWindows says "Merge All Windows"
+// in the language the app shows.
+func MsgMergeAllWindows() string { return In(i18n.Locale()).MsgMergeAllWindows() }
+
+// MsgMergeAllWindows says "Merge All Windows"
+// in the language of msgs.
+func (msgs Messages) MsgMergeAllWindows() string {
+	return Catalog.Format(msgs.locale, "msgMergeAllWindows", nil)
 }
 
 // MsgOpenFile says "Open File…"
@@ -8960,6 +9132,16 @@ func (msgs Messages) MsgCouldNotChooseTerminalApp() string {
 	return Catalog.Format(msgs.locale, "msgCouldNotChooseTerminalApp", nil)
 }
 
+// MsgCouldNotChangeStartAtLogin says "Could not change start at login: "
+// in the language the app shows.
+func MsgCouldNotChangeStartAtLogin() string { return In(i18n.Locale()).MsgCouldNotChangeStartAtLogin() }
+
+// MsgCouldNotChangeStartAtLogin says "Could not change start at login: "
+// in the language of msgs.
+func (msgs Messages) MsgCouldNotChangeStartAtLogin() string {
+	return Catalog.Format(msgs.locale, "msgCouldNotChangeStartAtLogin", nil)
+}
+
 // MsgOpen says "Open"
 // in the language the app shows.
 func MsgOpen() string { return In(i18n.Locale()).MsgOpen() }
@@ -9160,23 +9342,23 @@ func (msgs Messages) CommandFilterFiles() string {
 	return Catalog.Format(msgs.locale, "commandFilterFiles", nil)
 }
 
-// CommandRevealInProjectNavigator says "Reveal in Project Navigator"
+// CommandRevealInProjectNavigator says "Reveal in Project"
 // in the language the app shows.
 func CommandRevealInProjectNavigator() string {
 	return In(i18n.Locale()).CommandRevealInProjectNavigator()
 }
 
-// CommandRevealInProjectNavigator says "Reveal in Project Navigator"
+// CommandRevealInProjectNavigator says "Reveal in Project"
 // in the language of msgs.
 func (msgs Messages) CommandRevealInProjectNavigator() string {
 	return Catalog.Format(msgs.locale, "commandRevealInProjectNavigator", nil)
 }
 
-// CommandShowOrHideTheNavigator says "Show or Hide the Navigator"
+// CommandShowOrHideTheNavigator says "Sidebar"
 // in the language the app shows.
 func CommandShowOrHideTheNavigator() string { return In(i18n.Locale()).CommandShowOrHideTheNavigator() }
 
-// CommandShowOrHideTheNavigator says "Show or Hide the Navigator"
+// CommandShowOrHideTheNavigator says "Sidebar"
 // in the language of msgs.
 func (msgs Messages) CommandShowOrHideTheNavigator() string {
 	return Catalog.Format(msgs.locale, "commandShowOrHideTheNavigator", nil)
@@ -9292,11 +9474,11 @@ func (msgs Messages) RestoreEditorLayout() string {
 	return Catalog.Format(msgs.locale, "restoreEditorLayout", nil)
 }
 
-// CommandShowOrHideTheTerminal says "Show or Hide the Terminal"
+// CommandShowOrHideTheTerminal says "Terminal"
 // in the language the app shows.
 func CommandShowOrHideTheTerminal() string { return In(i18n.Locale()).CommandShowOrHideTheTerminal() }
 
-// CommandShowOrHideTheTerminal says "Show or Hide the Terminal"
+// CommandShowOrHideTheTerminal says "Terminal"
 // in the language of msgs.
 func (msgs Messages) CommandShowOrHideTheTerminal() string {
 	return Catalog.Format(msgs.locale, "commandShowOrHideTheTerminal", nil)
@@ -9706,6 +9888,48 @@ func (msgs Messages) MsgCoAuthor() string {
 	return Catalog.Format(msgs.locale, "msgCoAuthor", nil)
 }
 
+// MsgCommitSignatureKeyID says "GPG Key ID {key}"
+// in the language the app shows.
+func MsgCommitSignatureKeyID(key string) string {
+	return In(i18n.Locale()).MsgCommitSignatureKeyID(key)
+}
+
+// MsgCommitSignatureKeyID says "GPG Key ID {key}"
+// in the language of msgs.
+func (msgs Messages) MsgCommitSignatureKeyID(key string) string {
+	return Catalog.Format(msgs.locale, "msgCommitSignatureKeyID", map[string]any{"key": key})
+}
+
+// MsgCommitFileFoldHint says "Click to fold; right-click to open its diff"
+// in the language the app shows.
+func MsgCommitFileFoldHint() string { return In(i18n.Locale()).MsgCommitFileFoldHint() }
+
+// MsgCommitFileFoldHint says "Click to fold; right-click to open its diff"
+// in the language of msgs.
+func (msgs Messages) MsgCommitFileFoldHint() string {
+	return Catalog.Format(msgs.locale, "msgCommitFileFoldHint", nil)
+}
+
+// MsgCommitFileUnfoldHint says "Click to unfold; right-click to open its diff"
+// in the language the app shows.
+func MsgCommitFileUnfoldHint() string { return In(i18n.Locale()).MsgCommitFileUnfoldHint() }
+
+// MsgCommitFileUnfoldHint says "Click to unfold; right-click to open its diff"
+// in the language of msgs.
+func (msgs Messages) MsgCommitFileUnfoldHint() string {
+	return Catalog.Format(msgs.locale, "msgCommitFileUnfoldHint", nil)
+}
+
+// MsgCommitFileOpenDiff says "Open diff in a tab"
+// in the language the app shows.
+func MsgCommitFileOpenDiff() string { return In(i18n.Locale()).MsgCommitFileOpenDiff() }
+
+// MsgCommitFileOpenDiff says "Open diff in a tab"
+// in the language of msgs.
+func (msgs Messages) MsgCommitFileOpenDiff() string {
+	return Catalog.Format(msgs.locale, "msgCommitFileOpenDiff", nil)
+}
+
 // MsgSaveOrRevertUnsavedEditsFirst says "Save or revert unsaved edits first: stashing changes the files on disk."
 // in the language the app shows.
 func MsgSaveOrRevertUnsavedEditsFirst() string {
@@ -9934,6 +10158,38 @@ func (msgs Messages) MsgShowWhitespaceChanges() string {
 	return Catalog.Format(msgs.locale, "msgShowWhitespaceChanges", nil)
 }
 
+// MsgShowUnchangedDiffLines says "Show Unchanged Lines"
+// in the language the app shows.
+func MsgShowUnchangedDiffLines() string { return In(i18n.Locale()).MsgShowUnchangedDiffLines() }
+
+// MsgShowUnchangedDiffLines says "Show Unchanged Lines"
+// in the language of msgs.
+func (msgs Messages) MsgShowUnchangedDiffLines() string {
+	return Catalog.Format(msgs.locale, "msgShowUnchangedDiffLines", nil)
+}
+
+// MsgCollapseUnchangedDiffLines says "Collapse Unchanged Lines"
+// in the language the app shows.
+func MsgCollapseUnchangedDiffLines() string { return In(i18n.Locale()).MsgCollapseUnchangedDiffLines() }
+
+// MsgCollapseUnchangedDiffLines says "Collapse Unchanged Lines"
+// in the language of msgs.
+func (msgs Messages) MsgCollapseUnchangedDiffLines() string {
+	return Catalog.Format(msgs.locale, "msgCollapseUnchangedDiffLines", nil)
+}
+
+// MsgShowUnchangedDiffLinesDescription says "Show unchanged lines in diffs instead of folding them into separators."
+// in the language the app shows.
+func MsgShowUnchangedDiffLinesDescription() string {
+	return In(i18n.Locale()).MsgShowUnchangedDiffLinesDescription()
+}
+
+// MsgShowUnchangedDiffLinesDescription says "Show unchanged lines in diffs instead of folding them into separators."
+// in the language of msgs.
+func (msgs Messages) MsgShowUnchangedDiffLinesDescription() string {
+	return Catalog.Format(msgs.locale, "msgShowUnchangedDiffLinesDescription", nil)
+}
+
 // MsgBinaryFileNotShown says "Binary file not shown"
 // in the language the app shows.
 func MsgBinaryFileNotShown() string { return In(i18n.Locale()).MsgBinaryFileNotShown() }
@@ -10152,16 +10408,6 @@ func MsgOpenCompareOn() string { return In(i18n.Locale()).MsgOpenCompareOn() }
 // in the language of msgs.
 func (msgs Messages) MsgOpenCompareOn() string {
 	return Catalog.Format(msgs.locale, "msgOpenCompareOn", nil)
-}
-
-// MsgOpenParent says "Open parent "
-// in the language the app shows.
-func MsgOpenParent() string { return In(i18n.Locale()).MsgOpenParent() }
-
-// MsgOpenParent says "Open parent "
-// in the language of msgs.
-func (msgs Messages) MsgOpenParent() string {
-	return Catalog.Format(msgs.locale, "msgOpenParent", nil)
 }
 
 // MsgCopyChangedFilePaths says "Copy Changed File Paths"
@@ -11148,62 +11394,102 @@ func (msgs Messages) RegexPlaygroundTitle() string {
 	return Catalog.Format(msgs.locale, "regexPlaygroundTitle", nil)
 }
 
-// RegexToolWindow says "Regex Playground window" in the language the app shows.
+// RegexToolWindow says "Regex Playground window"
+// in the language the app shows.
 func RegexToolWindow() string { return In(i18n.Locale()).RegexToolWindow() }
+
+// RegexToolWindow says "Regex Playground window"
+// in the language of msgs.
 func (msgs Messages) RegexToolWindow() string {
 	return Catalog.Format(msgs.locale, "regexToolWindow", nil)
 }
 
-// RegexToolTitlebar says "Move Regex Playground window" in the language the app shows.
+// RegexToolTitlebar says "Move Regex Playground window"
+// in the language the app shows.
 func RegexToolTitlebar() string { return In(i18n.Locale()).RegexToolTitlebar() }
+
+// RegexToolTitlebar says "Move Regex Playground window"
+// in the language of msgs.
 func (msgs Messages) RegexToolTitlebar() string {
 	return Catalog.Format(msgs.locale, "regexToolTitlebar", nil)
 }
 
-// RegexToolResizeNorth says "Resize top edge" in the language the app shows.
+// RegexToolResizeNorth says "Resize top edge"
+// in the language the app shows.
 func RegexToolResizeNorth() string { return In(i18n.Locale()).RegexToolResizeNorth() }
+
+// RegexToolResizeNorth says "Resize top edge"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeNorth() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeNorth", nil)
 }
 
-// RegexToolResizeSouth says "Resize bottom edge" in the language the app shows.
+// RegexToolResizeSouth says "Resize bottom edge"
+// in the language the app shows.
 func RegexToolResizeSouth() string { return In(i18n.Locale()).RegexToolResizeSouth() }
+
+// RegexToolResizeSouth says "Resize bottom edge"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeSouth() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeSouth", nil)
 }
 
-// RegexToolResizeWest says "Resize left edge" in the language the app shows.
+// RegexToolResizeWest says "Resize left edge"
+// in the language the app shows.
 func RegexToolResizeWest() string { return In(i18n.Locale()).RegexToolResizeWest() }
+
+// RegexToolResizeWest says "Resize left edge"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeWest() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeWest", nil)
 }
 
-// RegexToolResizeEast says "Resize right edge" in the language the app shows.
+// RegexToolResizeEast says "Resize right edge"
+// in the language the app shows.
 func RegexToolResizeEast() string { return In(i18n.Locale()).RegexToolResizeEast() }
+
+// RegexToolResizeEast says "Resize right edge"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeEast() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeEast", nil)
 }
 
-// RegexToolResizeNorthWest says "Resize top-left corner" in the language the app shows.
+// RegexToolResizeNorthWest says "Resize top-left corner"
+// in the language the app shows.
 func RegexToolResizeNorthWest() string { return In(i18n.Locale()).RegexToolResizeNorthWest() }
+
+// RegexToolResizeNorthWest says "Resize top-left corner"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeNorthWest() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeNorthWest", nil)
 }
 
-// RegexToolResizeNorthEast says "Resize top-right corner" in the language the app shows.
+// RegexToolResizeNorthEast says "Resize top-right corner"
+// in the language the app shows.
 func RegexToolResizeNorthEast() string { return In(i18n.Locale()).RegexToolResizeNorthEast() }
+
+// RegexToolResizeNorthEast says "Resize top-right corner"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeNorthEast() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeNorthEast", nil)
 }
 
-// RegexToolResizeSouthWest says "Resize bottom-left corner" in the language the app shows.
+// RegexToolResizeSouthWest says "Resize bottom-left corner"
+// in the language the app shows.
 func RegexToolResizeSouthWest() string { return In(i18n.Locale()).RegexToolResizeSouthWest() }
+
+// RegexToolResizeSouthWest says "Resize bottom-left corner"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeSouthWest() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeSouthWest", nil)
 }
 
-// RegexToolResizeSouthEast says "Resize bottom-right corner" in the language the app shows.
+// RegexToolResizeSouthEast says "Resize bottom-right corner"
+// in the language the app shows.
 func RegexToolResizeSouthEast() string { return In(i18n.Locale()).RegexToolResizeSouthEast() }
+
+// RegexToolResizeSouthEast says "Resize bottom-right corner"
+// in the language of msgs.
 func (msgs Messages) RegexToolResizeSouthEast() string {
 	return Catalog.Format(msgs.locale, "regexToolResizeSouthEast", nil)
 }
@@ -12148,6 +12434,102 @@ func (msgs Messages) GitTagCreated(tag string) string {
 	return Catalog.Format(msgs.locale, "gitTagCreated", map[string]any{"tag": tag})
 }
 
+// GitDeleteBranchAction says "Delete Branch"
+// in the language the app shows.
+func GitDeleteBranchAction() string { return In(i18n.Locale()).GitDeleteBranchAction() }
+
+// GitDeleteBranchAction says "Delete Branch"
+// in the language of msgs.
+func (msgs Messages) GitDeleteBranchAction() string {
+	return Catalog.Format(msgs.locale, "gitDeleteBranchAction", nil)
+}
+
+// GitDeleteBranchQuestion says "Delete branch “{branch}”? This cannot be undone."
+// in the language the app shows.
+func GitDeleteBranchQuestion(branch string) string {
+	return In(i18n.Locale()).GitDeleteBranchQuestion(branch)
+}
+
+// GitDeleteBranchQuestion says "Delete branch “{branch}”? This cannot be undone."
+// in the language of msgs.
+func (msgs Messages) GitDeleteBranchQuestion(branch string) string {
+	return Catalog.Format(msgs.locale, "gitDeleteBranchQuestion", map[string]any{"branch": branch})
+}
+
+// GitDeletedBranch says "Deleted branch {branch}."
+// in the language the app shows.
+func GitDeletedBranch(branch string) string { return In(i18n.Locale()).GitDeletedBranch(branch) }
+
+// GitDeletedBranch says "Deleted branch {branch}."
+// in the language of msgs.
+func (msgs Messages) GitDeletedBranch(branch string) string {
+	return Catalog.Format(msgs.locale, "gitDeletedBranch", map[string]any{"branch": branch})
+}
+
+// GitDeleteTagAction says "Delete Tag"
+// in the language the app shows.
+func GitDeleteTagAction() string { return In(i18n.Locale()).GitDeleteTagAction() }
+
+// GitDeleteTagAction says "Delete Tag"
+// in the language of msgs.
+func (msgs Messages) GitDeleteTagAction() string {
+	return Catalog.Format(msgs.locale, "gitDeleteTagAction", nil)
+}
+
+// GitDeleteTagQuestion says "Delete tag “{tag}”? This cannot be undone."
+// in the language the app shows.
+func GitDeleteTagQuestion(tag string) string { return In(i18n.Locale()).GitDeleteTagQuestion(tag) }
+
+// GitDeleteTagQuestion says "Delete tag “{tag}”? This cannot be undone."
+// in the language of msgs.
+func (msgs Messages) GitDeleteTagQuestion(tag string) string {
+	return Catalog.Format(msgs.locale, "gitDeleteTagQuestion", map[string]any{"tag": tag})
+}
+
+// GitDeletedTag says "Deleted tag {tag}."
+// in the language the app shows.
+func GitDeletedTag(tag string) string { return In(i18n.Locale()).GitDeletedTag(tag) }
+
+// GitDeletedTag says "Deleted tag {tag}."
+// in the language of msgs.
+func (msgs Messages) GitDeletedTag(tag string) string {
+	return Catalog.Format(msgs.locale, "gitDeletedTag", map[string]any{"tag": tag})
+}
+
+// GitDeleteRemoteBranchAction says "Delete Remote Branch"
+// in the language the app shows.
+func GitDeleteRemoteBranchAction() string { return In(i18n.Locale()).GitDeleteRemoteBranchAction() }
+
+// GitDeleteRemoteBranchAction says "Delete Remote Branch"
+// in the language of msgs.
+func (msgs Messages) GitDeleteRemoteBranchAction() string {
+	return Catalog.Format(msgs.locale, "gitDeleteRemoteBranchAction", nil)
+}
+
+// GitDeleteRemoteBranchQuestion says "Delete branch “{branch}” on {remote}? Everyone using that remote loses it, and this cannot be undone."
+// in the language the app shows.
+func GitDeleteRemoteBranchQuestion(branch string, remote string) string {
+	return In(i18n.Locale()).GitDeleteRemoteBranchQuestion(branch, remote)
+}
+
+// GitDeleteRemoteBranchQuestion says "Delete branch “{branch}” on {remote}? Everyone using that remote loses it, and this cannot be undone."
+// in the language of msgs.
+func (msgs Messages) GitDeleteRemoteBranchQuestion(branch string, remote string) string {
+	return Catalog.Format(msgs.locale, "gitDeleteRemoteBranchQuestion", map[string]any{"branch": branch, "remote": remote})
+}
+
+// GitDeletedRemoteBranch says "Deleted {branch} on {remote}."
+// in the language the app shows.
+func GitDeletedRemoteBranch(branch string, remote string) string {
+	return In(i18n.Locale()).GitDeletedRemoteBranch(branch, remote)
+}
+
+// GitDeletedRemoteBranch says "Deleted {branch} on {remote}."
+// in the language of msgs.
+func (msgs Messages) GitDeletedRemoteBranch(branch string, remote string) string {
+	return Catalog.Format(msgs.locale, "gitDeletedRemoteBranch", map[string]any{"branch": branch, "remote": remote})
+}
+
 // GitCherryPick says "Cherry-pick"
 // in the language the app shows.
 func GitCherryPick() string { return In(i18n.Locale()).GitCherryPick() }
@@ -12176,4 +12558,454 @@ func GitCherryPickPaused() string { return In(i18n.Locale()).GitCherryPickPaused
 // in the language of msgs.
 func (msgs Messages) GitCherryPickPaused() string {
 	return Catalog.Format(msgs.locale, "gitCherryPickPaused", nil)
+}
+
+// MsgListView says "List View"
+// in the language the app shows.
+func MsgListView() string { return In(i18n.Locale()).MsgListView() }
+
+// MsgListView says "List View"
+// in the language of msgs.
+func (msgs Messages) MsgListView() string {
+	return Catalog.Format(msgs.locale, "msgListView", nil)
+}
+
+// MsgTreeView says "Tree View"
+// in the language the app shows.
+func MsgTreeView() string { return In(i18n.Locale()).MsgTreeView() }
+
+// MsgTreeView says "Tree View"
+// in the language of msgs.
+func (msgs Messages) MsgTreeView() string {
+	return Catalog.Format(msgs.locale, "msgTreeView", nil)
+}
+
+// GitCommittedBy says "committed by {name}"
+// in the language the app shows.
+func GitCommittedBy(name string) string { return In(i18n.Locale()).GitCommittedBy(name) }
+
+// GitCommittedBy says "committed by {name}"
+// in the language of msgs.
+func (msgs Messages) GitCommittedBy(name string) string {
+	return Catalog.Format(msgs.locale, "gitCommittedBy", map[string]any{"name": name})
+}
+
+// GitLogTitle says "Git Log"
+// in the language the app shows.
+func GitLogTitle() string { return In(i18n.Locale()).GitLogTitle() }
+
+// GitLogTitle says "Git Log"
+// in the language of msgs.
+func (msgs Messages) GitLogTitle() string {
+	return Catalog.Format(msgs.locale, "gitLogTitle", nil)
+}
+
+// GitLookingForRepository says "Looking for a Git repository…"
+// in the language the app shows.
+func GitLookingForRepository() string { return In(i18n.Locale()).GitLookingForRepository() }
+
+// GitLookingForRepository says "Looking for a Git repository…"
+// in the language of msgs.
+func (msgs Messages) GitLookingForRepository() string {
+	return Catalog.Format(msgs.locale, "gitLookingForRepository", nil)
+}
+
+// GitNoRepositoryFound says "No Git repository found, or Git is unavailable."
+// in the language the app shows.
+func GitNoRepositoryFound() string { return In(i18n.Locale()).GitNoRepositoryFound() }
+
+// GitNoRepositoryFound says "No Git repository found, or Git is unavailable."
+// in the language of msgs.
+func (msgs Messages) GitNoRepositoryFound() string {
+	return Catalog.Format(msgs.locale, "gitNoRepositoryFound", nil)
+}
+
+// GitStashedChanges says "Stashed changes."
+// in the language the app shows.
+func GitStashedChanges() string { return In(i18n.Locale()).GitStashedChanges() }
+
+// GitStashedChanges says "Stashed changes."
+// in the language of msgs.
+func (msgs Messages) GitStashedChanges() string {
+	return Catalog.Format(msgs.locale, "gitStashedChanges", nil)
+}
+
+// GitRemote says "Remote"
+// in the language the app shows.
+func GitRemote() string { return In(i18n.Locale()).GitRemote() }
+
+// GitRemote says "Remote"
+// in the language of msgs.
+func (msgs Messages) GitRemote() string {
+	return Catalog.Format(msgs.locale, "gitRemote", nil)
+}
+
+// RelativeFullDate says "{weekday}, {date} at {time}"
+// in the language the app shows.
+func RelativeFullDate(weekday string, date string, time_ string) string {
+	return In(i18n.Locale()).RelativeFullDate(weekday, date, time_)
+}
+
+// RelativeFullDate says "{weekday}, {date} at {time}"
+// in the language of msgs.
+func (msgs Messages) RelativeFullDate(weekday string, date string, time_ string) string {
+	return Catalog.Format(msgs.locale, "relativeFullDate", map[string]any{"weekday": weekday, "date": date, "time": time_})
+}
+
+// BetaFeatures says "Beta Features"
+// in the language the app shows.
+func BetaFeatures() string { return In(i18n.Locale()).BetaFeatures() }
+
+// BetaFeatures says "Beta Features"
+// in the language of msgs.
+func (msgs Messages) BetaFeatures() string {
+	return Catalog.Format(msgs.locale, "betaFeatures", nil)
+}
+
+// BetaFeaturesDescription says "Try unfinished features. They may change or disappear, and their settings move automatically when they become stable."
+// in the language the app shows.
+func BetaFeaturesDescription() string { return In(i18n.Locale()).BetaFeaturesDescription() }
+
+// BetaFeaturesDescription says "Try unfinished features. They may change or disappear, and their settings move automatically when they become stable."
+// in the language of msgs.
+func (msgs Messages) BetaFeaturesDescription() string {
+	return Catalog.Format(msgs.locale, "betaFeaturesDescription", nil)
+}
+
+// BetaMultiRootWorkspaces says "Multi-root Workspaces"
+// in the language the app shows.
+func BetaMultiRootWorkspaces() string { return In(i18n.Locale()).BetaMultiRootWorkspaces() }
+
+// BetaMultiRootWorkspaces says "Multi-root Workspaces"
+// in the language of msgs.
+func (msgs Messages) BetaMultiRootWorkspaces() string {
+	return Catalog.Format(msgs.locale, "betaMultiRootWorkspaces", nil)
+}
+
+// BetaMultiRootWorkspacesDescription says "Open and edit VS Code workspaces with multiple folders. Applies when a workspace is opened."
+// in the language the app shows.
+func BetaMultiRootWorkspacesDescription() string {
+	return In(i18n.Locale()).BetaMultiRootWorkspacesDescription()
+}
+
+// BetaMultiRootWorkspacesDescription says "Open and edit VS Code workspaces with multiple folders. Applies when a workspace is opened."
+// in the language of msgs.
+func (msgs Messages) BetaMultiRootWorkspacesDescription() string {
+	return Catalog.Format(msgs.locale, "betaMultiRootWorkspacesDescription", nil)
+}
+
+// BetaTerminalPanel says "New Terminal Panel"
+// in the language the app shows.
+func BetaTerminalPanel() string { return In(i18n.Locale()).BetaTerminalPanel() }
+
+// BetaTerminalPanel says "New Terminal Panel"
+// in the language of msgs.
+func (msgs Messages) BetaTerminalPanel() string {
+	return Catalog.Format(msgs.locale, "betaTerminalPanel", nil)
+}
+
+// BetaTerminalPanelDescription says "Use terminal tabs and split-pane cards in the bottom panel."
+// in the language the app shows.
+func BetaTerminalPanelDescription() string { return In(i18n.Locale()).BetaTerminalPanelDescription() }
+
+// BetaTerminalPanelDescription says "Use terminal tabs and split-pane cards in the bottom panel."
+// in the language of msgs.
+func (msgs Messages) BetaTerminalPanelDescription() string {
+	return Catalog.Format(msgs.locale, "betaTerminalPanelDescription", nil)
+}
+
+// BetaVibrancyMaterial says "Material"
+// in the language the app shows.
+func BetaVibrancyMaterial() string { return In(i18n.Locale()).BetaVibrancyMaterial() }
+
+// BetaVibrancyMaterial says "Material"
+// in the language of msgs.
+func (msgs Messages) BetaVibrancyMaterial() string {
+	return Catalog.Format(msgs.locale, "betaVibrancyMaterial", nil)
+}
+
+// BetaVibrancyMaterialDescription says "Choose the experimental system material behind project windows."
+// in the language the app shows.
+func BetaVibrancyMaterialDescription() string {
+	return In(i18n.Locale()).BetaVibrancyMaterialDescription()
+}
+
+// BetaVibrancyMaterialDescription says "Choose the experimental system material behind project windows."
+// in the language of msgs.
+func (msgs Messages) BetaVibrancyMaterialDescription() string {
+	return Catalog.Format(msgs.locale, "betaVibrancyMaterialDescription", nil)
+}
+
+// BetaVibrancyMaterialSidebar says "Sidebar"
+// in the language the app shows.
+func BetaVibrancyMaterialSidebar() string { return In(i18n.Locale()).BetaVibrancyMaterialSidebar() }
+
+// BetaVibrancyMaterialSidebar says "Sidebar"
+// in the language of msgs.
+func (msgs Messages) BetaVibrancyMaterialSidebar() string {
+	return Catalog.Format(msgs.locale, "betaVibrancyMaterialSidebar", nil)
+}
+
+// BetaVibrancyMaterialWindow says "Window"
+// in the language the app shows.
+func BetaVibrancyMaterialWindow() string { return In(i18n.Locale()).BetaVibrancyMaterialWindow() }
+
+// BetaVibrancyMaterialWindow says "Window"
+// in the language of msgs.
+func (msgs Messages) BetaVibrancyMaterialWindow() string {
+	return Catalog.Format(msgs.locale, "betaVibrancyMaterialWindow", nil)
+}
+
+// BetaVibrancyMaterialGlass says "Glass"
+// in the language the app shows.
+func BetaVibrancyMaterialGlass() string { return In(i18n.Locale()).BetaVibrancyMaterialGlass() }
+
+// BetaVibrancyMaterialGlass says "Glass"
+// in the language of msgs.
+func (msgs Messages) BetaVibrancyMaterialGlass() string {
+	return Catalog.Format(msgs.locale, "betaVibrancyMaterialGlass", nil)
+}
+
+// Denied says "Denied"
+// in the language the app shows.
+func Denied() string { return In(i18n.Locale()).Denied() }
+
+// Denied says "Denied"
+// in the language of msgs.
+func (msgs Messages) Denied() string {
+	return Catalog.Format(msgs.locale, "denied", nil)
+}
+
+// MsgDegraded says "Degraded · "
+// in the language the app shows.
+func MsgDegraded() string { return In(i18n.Locale()).MsgDegraded() }
+
+// MsgDegraded says "Degraded · "
+// in the language of msgs.
+func (msgs Messages) MsgDegraded() string {
+	return Catalog.Format(msgs.locale, "msgDegraded", nil)
+}
+
+// MsgDegradedExplanation says "Document sync failed once; it recovers when the next change reaches the server."
+// in the language the app shows.
+func MsgDegradedExplanation() string { return In(i18n.Locale()).MsgDegradedExplanation() }
+
+// MsgDegradedExplanation says "Document sync failed once; it recovers when the next change reaches the server."
+// in the language of msgs.
+func (msgs Messages) MsgDegradedExplanation() string {
+	return Catalog.Format(msgs.locale, "msgDegradedExplanation", nil)
+}
+
+// MsgServerCrashedRepeatedly says "crashed repeatedly — restart it with Retry"
+// in the language the app shows.
+func MsgServerCrashedRepeatedly() string { return In(i18n.Locale()).MsgServerCrashedRepeatedly() }
+
+// MsgServerCrashedRepeatedly says "crashed repeatedly — restart it with Retry"
+// in the language of msgs.
+func (msgs Messages) MsgServerCrashedRepeatedly() string {
+	return Catalog.Format(msgs.locale, "msgServerCrashedRepeatedly", nil)
+}
+
+// ErrorBannerMore says "{count, plural, one { +# more} other { +# more}}"
+// in the language the app shows.
+func ErrorBannerMore(count int) string { return In(i18n.Locale()).ErrorBannerMore(count) }
+
+// ErrorBannerMore says "{count, plural, one { +# more} other { +# more}}"
+// in the language of msgs.
+func (msgs Messages) ErrorBannerMore(count int) string {
+	return Catalog.Format(msgs.locale, "errorBannerMore", map[string]any{"count": count})
+}
+
+// Review says "Review"
+// in the language the app shows.
+func Review() string { return In(i18n.Locale()).Review() }
+
+// Review says "Review"
+// in the language of msgs.
+func (msgs Messages) Review() string {
+	return Catalog.Format(msgs.locale, "review", nil)
+}
+
+// MsgConfigLoadProblem says "Some settings could not be loaded and were reset to defaults: {detail}"
+// in the language the app shows.
+func MsgConfigLoadProblem(detail string) string {
+	return In(i18n.Locale()).MsgConfigLoadProblem(detail)
+}
+
+// MsgConfigLoadProblem says "Some settings could not be loaded and were reset to defaults: {detail}"
+// in the language of msgs.
+func (msgs Messages) MsgConfigLoadProblem(detail string) string {
+	return Catalog.Format(msgs.locale, "msgConfigLoadProblem", map[string]any{"detail": detail})
+}
+
+// CommandSplitTerminalRight says "Split Terminal Right"
+// in the language the app shows.
+func CommandSplitTerminalRight() string { return In(i18n.Locale()).CommandSplitTerminalRight() }
+
+// CommandSplitTerminalRight says "Split Terminal Right"
+// in the language of msgs.
+func (msgs Messages) CommandSplitTerminalRight() string {
+	return Catalog.Format(msgs.locale, "commandSplitTerminalRight", nil)
+}
+
+// CommandSplitTerminalDown says "Split Terminal Down"
+// in the language the app shows.
+func CommandSplitTerminalDown() string { return In(i18n.Locale()).CommandSplitTerminalDown() }
+
+// CommandSplitTerminalDown says "Split Terminal Down"
+// in the language of msgs.
+func (msgs Messages) CommandSplitTerminalDown() string {
+	return Catalog.Format(msgs.locale, "commandSplitTerminalDown", nil)
+}
+
+// CommandZoomTerminalPane says "Zoom Terminal Pane"
+// in the language the app shows.
+func CommandZoomTerminalPane() string { return In(i18n.Locale()).CommandZoomTerminalPane() }
+
+// CommandZoomTerminalPane says "Zoom Terminal Pane"
+// in the language of msgs.
+func (msgs Messages) CommandZoomTerminalPane() string {
+	return Catalog.Format(msgs.locale, "commandZoomTerminalPane", nil)
+}
+
+// CommandUnzoomTerminalPane says "Show All Panes"
+// in the language the app shows.
+func CommandUnzoomTerminalPane() string { return In(i18n.Locale()).CommandUnzoomTerminalPane() }
+
+// CommandUnzoomTerminalPane says "Show All Panes"
+// in the language of msgs.
+func (msgs Messages) CommandUnzoomTerminalPane() string {
+	return Catalog.Format(msgs.locale, "commandUnzoomTerminalPane", nil)
+}
+
+// CommandCloseTerminalPane says "Close Terminal Pane"
+// in the language the app shows.
+func CommandCloseTerminalPane() string { return In(i18n.Locale()).CommandCloseTerminalPane() }
+
+// CommandCloseTerminalPane says "Close Terminal Pane"
+// in the language of msgs.
+func (msgs Messages) CommandCloseTerminalPane() string {
+	return Catalog.Format(msgs.locale, "commandCloseTerminalPane", nil)
+}
+
+// CommandCloseTerminalTab says "Close Terminal Tab"
+// in the language the app shows.
+func CommandCloseTerminalTab() string { return In(i18n.Locale()).CommandCloseTerminalTab() }
+
+// CommandCloseTerminalTab says "Close Terminal Tab"
+// in the language of msgs.
+func (msgs Messages) CommandCloseTerminalTab() string {
+	return Catalog.Format(msgs.locale, "commandCloseTerminalTab", nil)
+}
+
+// CommandNextTerminalTab says "Next Terminal Tab"
+// in the language the app shows.
+func CommandNextTerminalTab() string { return In(i18n.Locale()).CommandNextTerminalTab() }
+
+// CommandNextTerminalTab says "Next Terminal Tab"
+// in the language of msgs.
+func (msgs Messages) CommandNextTerminalTab() string {
+	return Catalog.Format(msgs.locale, "commandNextTerminalTab", nil)
+}
+
+// CommandPreviousTerminalTab says "Previous Terminal Tab"
+// in the language the app shows.
+func CommandPreviousTerminalTab() string { return In(i18n.Locale()).CommandPreviousTerminalTab() }
+
+// CommandPreviousTerminalTab says "Previous Terminal Tab"
+// in the language of msgs.
+func (msgs Messages) CommandPreviousTerminalTab() string {
+	return Catalog.Format(msgs.locale, "commandPreviousTerminalTab", nil)
+}
+
+// CommandRenameTerminalTab says "Rename Terminal Tab"
+// in the language the app shows.
+func CommandRenameTerminalTab() string { return In(i18n.Locale()).CommandRenameTerminalTab() }
+
+// CommandRenameTerminalTab says "Rename Terminal Tab"
+// in the language of msgs.
+func (msgs Messages) CommandRenameTerminalTab() string {
+	return Catalog.Format(msgs.locale, "commandRenameTerminalTab", nil)
+}
+
+// CommandClearTerminal says "Clear Terminal"
+// in the language the app shows.
+func CommandClearTerminal() string { return In(i18n.Locale()).CommandClearTerminal() }
+
+// CommandClearTerminal says "Clear Terminal"
+// in the language of msgs.
+func (msgs Messages) CommandClearTerminal() string {
+	return Catalog.Format(msgs.locale, "commandClearTerminal", nil)
+}
+
+// MsgCloseTab says "Close Tab"
+// in the language the app shows.
+func MsgCloseTab() string { return In(i18n.Locale()).MsgCloseTab() }
+
+// MsgCloseTab says "Close Tab"
+// in the language of msgs.
+func (msgs Messages) MsgCloseTab() string {
+	return Catalog.Format(msgs.locale, "msgCloseTab", nil)
+}
+
+// MsgCloseOtherTabs says "Close Other Tabs"
+// in the language the app shows.
+func MsgCloseOtherTabs() string { return In(i18n.Locale()).MsgCloseOtherTabs() }
+
+// MsgCloseOtherTabs says "Close Other Tabs"
+// in the language of msgs.
+func (msgs Messages) MsgCloseOtherTabs() string {
+	return Catalog.Format(msgs.locale, "msgCloseOtherTabs", nil)
+}
+
+// MsgResetName says "Reset Name"
+// in the language the app shows.
+func MsgResetName() string { return In(i18n.Locale()).MsgResetName() }
+
+// MsgResetName says "Reset Name"
+// in the language of msgs.
+func (msgs Messages) MsgResetName() string {
+	return Catalog.Format(msgs.locale, "msgResetName", nil)
+}
+
+// MsgMoveLeft says "Move Left"
+// in the language the app shows.
+func MsgMoveLeft() string { return In(i18n.Locale()).MsgMoveLeft() }
+
+// MsgMoveLeft says "Move Left"
+// in the language of msgs.
+func (msgs Messages) MsgMoveLeft() string {
+	return Catalog.Format(msgs.locale, "msgMoveLeft", nil)
+}
+
+// MsgMoveRight says "Move Right"
+// in the language the app shows.
+func MsgMoveRight() string { return In(i18n.Locale()).MsgMoveRight() }
+
+// MsgMoveRight says "Move Right"
+// in the language of msgs.
+func (msgs Messages) MsgMoveRight() string {
+	return Catalog.Format(msgs.locale, "msgMoveRight", nil)
+}
+
+// MsgTerminalPanesHidden says "{count} hidden"
+// in the language the app shows.
+func MsgTerminalPanesHidden(count string) string {
+	return In(i18n.Locale()).MsgTerminalPanesHidden(count)
+}
+
+// MsgTerminalPanesHidden says "{count} hidden"
+// in the language of msgs.
+func (msgs Messages) MsgTerminalPanesHidden(count string) string {
+	return Catalog.Format(msgs.locale, "msgTerminalPanesHidden", map[string]any{"count": count})
+}
+
+// MsgResizePanes says "Resize Panes"
+// in the language the app shows.
+func MsgResizePanes() string { return In(i18n.Locale()).MsgResizePanes() }
+
+// MsgResizePanes says "Resize Panes"
+// in the language of msgs.
+func (msgs Messages) MsgResizePanes() string {
+	return Catalog.Format(msgs.locale, "msgResizePanes", nil)
 }

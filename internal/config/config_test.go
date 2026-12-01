@@ -28,6 +28,17 @@ func TestReaderModeDefaultAndPersistence(t *testing.T) {
 	}
 }
 
+func TestInspectorNavigatorTabPersists(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(p, []byte(`{"inspectorTab":"navigator"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := Load(p)
+	if c.InspectorTab != "navigator" || len(c.Issues()) != 0 {
+		t.Fatalf("navigator inspector tab did not load cleanly: tab=%q issues=%+v", c.InspectorTab, c.Issues())
+	}
+}
+
 func TestGitAutoDiscoverDefaultsOffAndPersists(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.json")
 	c := Load(p)
@@ -116,6 +127,7 @@ func TestRoundTrip(t *testing.T) {
 	c.LastWorkspace = "/w"
 	c.EditorFoldImports = true
 	c.HideWhitespaceChanges = true
+	c.DiffShowUnchanged = true
 	c.Workspaces = map[string]Workspace{"/w": {Layout: &Layout{Tabs: []Tab{{Path: "/w/main.go", Folds: []int{2, 7}}, {Path: "/w/empty.go", Folds: []int{}}}}}}
 	c.Trust("/w")
 	c.AddRecent("/w")
@@ -123,7 +135,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	c2 := Load(p)
-	if !c2.EditorFoldImports || !c2.HideWhitespaceChanges || len(c2.Workspaces["/w"].Layout.Tabs[0].Folds) != 2 || c2.Workspaces["/w"].Layout.Tabs[1].Folds == nil {
+	if !c2.EditorFoldImports || !c2.HideWhitespaceChanges || !c2.DiffShowUnchanged || len(c2.Workspaces["/w"].Layout.Tabs[0].Folds) != 2 || c2.Workspaces["/w"].Layout.Tabs[1].Folds == nil {
 		t.Fatalf("folding preferences or session lost: %+v", c2)
 	}
 	if c2.LastWorkspace != "/w" || !c2.IsTrusted("/w") || len(c2.Recent) != 1 {
@@ -229,15 +241,18 @@ func TestFailedSavePreservesPreviousSettingsAndCanRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Block the staging file without depending on platform permission behavior.
-	staging := path + ".tmp"
-	if err := os.Mkdir(staging, 0700); err != nil {
-		t.Fatal(err)
-	}
+	// Point the configuration where its parent cannot be created: a file
+	// occupies the directory's name. The failure is independent of
+	// platform permission behavior, and the committed file is untouched.
 	c.LastWorkspace = "/replacement"
 	c.Trust("/replacement")
+	blocker := filepath.Join(filepath.Dir(path), "blocked")
+	if err := os.WriteFile(blocker, []byte("in the way"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.SetPath(filepath.Join(blocker, "config.json"))
 	if err := c.Save(); err == nil {
-		t.Fatal("save succeeded despite blocked staging path")
+		t.Fatal("save succeeded despite the blocked parent directory")
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
@@ -250,13 +265,13 @@ func TestFailedSavePreservesPreviousSettingsAndCanRetry(t *testing.T) {
 	if loaded.LastWorkspace != "/original" || loaded.IsTrusted("/replacement") {
 		t.Fatalf("failed save leaked new settings: %+v", loaded)
 	}
-	if err := os.Remove(staging); err != nil {
+	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Save(); err != nil {
 		t.Fatal(err)
 	}
-	loaded = Load(path)
+	loaded = Load(c.Path())
 	if loaded.LastWorkspace != "/replacement" || !loaded.IsTrusted("/original") || !loaded.IsTrusted("/replacement") {
 		t.Fatal("save could not recover after staging failure")
 	}

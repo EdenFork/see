@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -73,6 +74,65 @@ func TestGitRepositoriesNavigator(t *testing.T) {
 	if err := h.tt.ChooseMenuItem(locales.GitSwitchToBranch()); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("switching to the current branch should be disabled, got %v", err)
 	}
+}
+
+func TestGitRepositoriesDeleteRefs(t *testing.T) {
+	root := gitRepo(t, map[string]string{"a.txt": "base\n"}, "feature")
+	gitRun(t, root, "tag", "v1.0")
+	gitRun(t, root, "remote", "add", "origin", "../elsewhere")
+	gitRun(t, root, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	h := newHarness(t, root)
+	h.readGit()
+	h.a.git.autoFetch = false
+	for _, label := range []string{locales.MsgGitNavigator(), locales.GitRepositories()} {
+		if err := h.tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		h.tt.Frame()
+	}
+
+	if err := h.tt.RightClick("feature"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.tt.ChooseMenuItem(locales.GitDeleteBranchAction()); err != nil {
+		t.Fatal(err)
+	}
+	if h.a.deleteConfirm == nil || !strings.Contains(h.a.deleteConfirm.message, "feature") {
+		t.Fatalf("deleting a branch did not ask: %+v", h.a.deleteConfirm)
+	}
+	h.a.deleteConfirm.actions[0].fn()
+	h.settle(func() bool { return !h.a.git.busy && !h.a.git.loading })
+	if git.Resolve(context.Background(), root, "refs/heads/feature") != "" {
+		t.Fatal("branch remains after deleting it")
+	}
+
+	h.tt.Frame()
+	if err := h.tt.RightClick("v1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.tt.ChooseMenuItem(locales.GitDeleteTagAction()); err != nil {
+		t.Fatal(err)
+	}
+	if h.a.deleteConfirm == nil || !strings.Contains(h.a.deleteConfirm.message, "v1.0") {
+		t.Fatalf("deleting a tag did not ask: %+v", h.a.deleteConfirm)
+	}
+	h.a.deleteConfirm.actions[0].fn()
+	h.settle(func() bool { return !h.a.git.busy && !h.a.git.loading })
+	if git.Resolve(context.Background(), root, "refs/tags/v1.0") != "" {
+		t.Fatal("tag remains after deleting it")
+	}
+
+	h.tt.Frame()
+	if err := h.tt.RightClick("topic"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.tt.ChooseMenuItem(locales.GitDeleteRemoteBranchAction()); err != nil {
+		t.Fatal(err)
+	}
+	if h.a.deleteConfirm == nil || !strings.Contains(h.a.deleteConfirm.message, "origin") {
+		t.Fatalf("deleting a remote branch did not ask: %+v", h.a.deleteConfirm)
+	}
+	h.a.deleteConfirm.actions[1].fn()
 }
 
 func TestGitRepositoriesTabsUseKeyboardAndSelectedState(t *testing.T) {
@@ -152,6 +212,106 @@ func TestChildGitRepositoryDiscoveryIsOptInAndSelectionStaysExplicit(t *testing.
 		v := h.a.focus.diffs[diffTab(change.Path, false)]
 		return v != nil && v.state != nil
 	})
+}
+
+func TestSingleDiscoveredRepositoryGroupsItsChanges(t *testing.T) {
+	workspace := t.TempDir()
+	app := nestedGitRepo(t, filepath.Join(workspace, "app"), "a.txt", "base\n", "changed\n")
+	cfg := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	cfg.GitAutoDiscover = true
+	h := newHarnessWithConfig(t, workspace, cfg)
+	h.a.cfg.GitAutoDiscover = true
+	h.a.refreshGitDiscovery()
+	h.settle(func() bool {
+		wc := h.a.git.workingCopies[app]
+		return h.a.git.repositoriesLoaded && len(h.a.git.repositories) == 1 && wc != nil && !wc.loading && len(wc.changes) == 1
+	})
+	if !h.a.showsRepositoryChanges() {
+		t.Fatalf("one discovered repository should still show as a group: %+v", h.a.git.repositories)
+	}
+	h.a.navigator = navGit
+	h.tt.Frame()
+	if !h.tt.HasText("app") || !h.tt.HasText("Unstaged diff: a.txt") {
+		t.Fatalf("grouped working copy is missing its repository header or file: %q", h.tt.Texts())
+	}
+}
+
+func TestCodeWorkspaceSelectsEachConfiguredRepositoryWithoutNestedDiscovery(t *testing.T) {
+	base := t.TempDir()
+	if runtime.GOOS != "windows" {
+		alias := filepath.Join(filepath.Dir(base), filepath.Base(base)+"-alias")
+		if err := os.Symlink(base, alias); err != nil {
+			t.Fatal(err)
+		}
+		base = alias
+	}
+	workspaceDir := filepath.Join(base, "comparison")
+	if err := os.MkdirAll(workspaceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	frontend := nestedGitRepo(t, filepath.Join(base, "frontend"), "main.go", "base\n", "frontend change\n")
+	backend := nestedGitRepo(t, filepath.Join(base, "backend"), "main.go", "base\n", "backend change\n")
+	workspaceFile := filepath.Join(workspaceDir, "repositories.code-workspace")
+	if err := os.WriteFile(workspaceFile, []byte(`{"folders":[{"name":"Frontend","path":"../frontend"},{"name":"Backend","path":"../backend"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newMultiRootHarness(t, workspaceFile)
+	h.a.refreshGitDiscovery()
+	h.settle(func() bool { return h.a.git.repositoriesLoaded && !h.a.git.repositoryScanLoading })
+	if h.a.cfg.GitAutoDiscover || !h.a.gitRepositorySelectionEnabled() || !slices.Equal(h.a.git.repositories, []string{backend, frontend}) {
+		t.Fatalf("configured repository selection = enabled %v, repositories %v, nested discovery %v", h.a.gitRepositorySelectionEnabled(), h.a.git.repositories, h.a.cfg.GitAutoDiscover)
+	}
+
+	h.a.navigator = navGit
+	h.a.git.repositoryView.page = 1
+	h.tt.Frame()
+	if err := h.tt.Click("Backend"); err != nil {
+		t.Fatalf("select backend repository: %v; text=%q", err, h.tt.Texts())
+	}
+	h.settle(func() bool { return h.a.git.root == backend && !h.a.git.loading })
+	if len(h.a.git.changes) != 1 || h.a.git.changes[0].Path != "main.go" {
+		t.Fatalf("backend working changes = %+v", h.a.git.changes)
+	}
+	h.a.loadHistory(true)
+	h.settle(func() bool { return !h.a.git.history.loading && len(h.a.git.history.commits) > 0 })
+	if got := h.a.git.history.commits[0].Subject; got != "backend first" {
+		t.Fatalf("selected repository history = %q", got)
+	}
+	change := h.a.git.changes[0]
+	h.a.showGitDiff(change, false)
+	h.settle(func() bool {
+		view := h.a.focus.diffs[diffTab(change.Path, false)]
+		return view != nil && view.state != nil
+	})
+	if view := h.a.focus.diffs[diffTab(change.Path, false)]; view.root != backend {
+		t.Fatalf("selected repository diff root = %q, want %q", view.root, backend)
+	}
+}
+
+func TestCodeWorkspacePreservesNestedDiscoveryForEachRoot(t *testing.T) {
+	base := t.TempDir()
+	workspaceDir := filepath.Join(base, "comparison")
+	if err := os.MkdirAll(workspaceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	frontend := nestedGitRepo(t, filepath.Join(base, "frontend"), "main.go", "base\n", "frontend change\n")
+	backend := nestedGitRepo(t, filepath.Join(base, "backend"), "main.go", "base\n", "backend change\n")
+	nested := nestedGitRepo(t, filepath.Join(frontend, "tools"), "tool.go", "base\n", "tool change\n")
+	workspaceFile := filepath.Join(workspaceDir, "repositories.code-workspace")
+	if err := os.WriteFile(workspaceFile, []byte(`{"folders":[{"path":"../frontend"},{"path":"../backend"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newMultiRootHarness(t, workspaceFile)
+	h.a.cfg.GitAutoDiscover = true
+	h.a.refreshGitDiscovery()
+	h.settle(func() bool {
+		return h.a.git.repositoriesLoaded && len(h.a.git.repositories) == 3 && !h.a.git.repositoryScanLoading
+	})
+	want := []string{backend, frontend, nested}
+	slices.Sort(want)
+	if !slices.Equal(h.a.git.repositories, want) {
+		t.Fatalf("auto-discovered repositories = %v, want %v", h.a.git.repositories, want)
+	}
 }
 
 func TestDiscoveredRepositoryChangesStayGroupedAndScoped(t *testing.T) {
@@ -247,7 +407,7 @@ func TestDiscoveredRepositoryChangesStayGroupedAndScoped(t *testing.T) {
 		if access.Bounds.Y <= backendHeader.Bounds.Y || access.Bounds.Y >= frontendHeader.Bounds.Y {
 			continue
 		}
-		if access.Role == ui.RoleText && (access.Name == locales.MsgChanges() || access.Name == locales.MsgStagedChanges()) {
+		if (access.Role == ui.RoleText || access.Role == ui.RoleButton) && (access.Name == locales.MsgUnstagedChanges() || access.Name == locales.MsgStagedChanges()) {
 			backendSections = append(backendSections, access)
 		}
 		if access.Role == ui.RoleButton && strings.HasSuffix(access.Name, "shared.txt") {
@@ -255,7 +415,7 @@ func TestDiscoveredRepositoryChangesStayGroupedAndScoped(t *testing.T) {
 		}
 	}
 	if backendHeader.Bounds.Y >= frontendHeader.Bounds.Y || len(backendSections) != 2 || len(backendRows) != 2 {
-		t.Fatalf("backend should show peer Staged Changes and Changes sections, each with a flat file row: headers=%+v/%+v sections=%+v rows=%+v", backendHeader, frontendHeader, backendSections, backendRows)
+		t.Fatalf("backend should show peer Staged Changes and Unstaged Changes sections, each with a file row: headers=%+v/%+v sections=%+v rows=%+v", backendHeader, frontendHeader, backendSections, backendRows)
 	}
 	stagedKey := h.a.gitChangeTabKey(backend, backendState.Changes[0], true)
 	h.a.showGitWorkingCopyDiff(backend, backendState.Changes[0], true, h.a.focus, sideNone, len(h.a.focus.order), backCopy)
@@ -346,7 +506,7 @@ func TestDiscoveredRepositoryCommitComposersShowForUnstagedChanges(t *testing.T)
 		if access.Role == ui.RoleButton && (access.Name == "backend" || access.Name == "frontend") {
 			headers = append(headers, access)
 		}
-		if access.Role == ui.RoleText && access.Name == locales.MsgChanges() {
+		if (access.Role == ui.RoleText || access.Role == ui.RoleButton) && access.Name == locales.MsgUnstagedChanges() {
 			sections = append(sections, access)
 		}
 		if access.Role == ui.RoleButton && (strings.HasSuffix(access.Name, "backend.md") || strings.HasSuffix(access.Name, "frontend.md")) {
@@ -354,7 +514,7 @@ func TestDiscoveredRepositoryCommitComposersShowForUnstagedChanges(t *testing.T)
 		}
 	}
 	if len(fields) != 2 || len(buttons) != 2 || len(headers) != 2 || len(sections) != 2 || len(fileRows) != 2 {
-		t.Fatalf("unstaged-only groups should show Changes sections between composers and file rows: fields=%+v buttons=%+v headers=%+v sections=%+v file rows=%+v texts=%q", fields, buttons, headers, sections, fileRows, h.tt.Texts())
+		t.Fatalf("unstaged-only groups should show Unstaged Changes sections between composers and file rows: fields=%+v buttons=%+v headers=%+v sections=%+v file rows=%+v texts=%q", fields, buttons, headers, sections, fileRows, h.tt.Texts())
 	}
 	byY := func(items []ui.AccessInfo) {
 		sort.Slice(items, func(i, j int) bool { return items[i].Bounds.Y < items[j].Bounds.Y })
@@ -369,20 +529,12 @@ func TestDiscoveredRepositoryCommitComposersShowForUnstagedChanges(t *testing.T)
 		}
 		path := []string{"backend.md", "frontend.md"}[i]
 		file, ok := h.tt.Find(path)
-		if !ok || sections[i].Bounds.X < file.X-1 || sections[i].Bounds.X > file.X+1 {
-			t.Fatalf("repository group %d section should align with its file names: Changes=%+v file=%+v found=%v", i, sections[i], file, ok)
+		if !ok || sections[i].Bounds.X >= file.X {
+			t.Fatalf("repository group %d section should sit left of its file names: Changes=%+v file=%+v found=%v", i, sections[i], file, ok)
 		}
 	}
 	for _, section := range sections {
-		countVisible := false
-		for _, access := range h.tt.AccessAll() {
-			if access.Role == ui.RoleText && access.Name == "1" &&
-				access.Bounds.Y <= section.Bounds.Y+section.Bounds.H && access.Bounds.Y+access.Bounds.H >= section.Bounds.Y {
-				countVisible = true
-				break
-			}
-		}
-		if !countVisible {
+		if section.Description != "1" {
 			t.Fatalf("repository Changes section is missing its count: %+v", section)
 		}
 	}
@@ -414,14 +566,9 @@ func TestDiscoveredRepositoryCommitComposersShowForUnstagedChanges(t *testing.T)
 	if !focused {
 		t.Fatal("typing in a repository commit draft did not retain input focus")
 	}
-	for _, access := range h.tt.AccessAll() {
-		if access.Role != ui.RoleTextField || access.Name != locales.MsgCommitMessage() {
-			continue
-		}
-		path := strings.TrimSuffix(access.Value, " draft") + ".md"
-		file, ok := h.tt.Find(path)
-		if !ok || access.Bounds.X < file.X-1 || access.Bounds.X > file.X+1 {
-			t.Fatalf("%q input text should align with %q: input=%+v file=%+v found=%v", access.Value, path, access.Bounds, file, ok)
+	for i, field := range fields {
+		if field.Bounds.X < sections[i].Bounds.X || field.Bounds.X > fileRows[i].Bounds.X {
+			t.Fatalf("repository group %d input text should sit between its section and file rows: input=%+v section=%+v file=%+v", i, field, sections[i], fileRows[i])
 		}
 	}
 }
@@ -703,10 +850,19 @@ func TestGitLogTagAndCherryPickActions(t *testing.T) {
 		t.Fatal("tag was not created on the chosen commit and reflected in the tree")
 	}
 	choose(locales.GitCherryPick())
-	h.settle(func() bool { return strings.HasPrefix(h.a.notice, "Cherry-picked ") || h.a.noticeError })
+	var feedback string
+	h.settle(func() bool {
+		for _, e := range h.feedback {
+			if strings.HasPrefix(e.msg, "Cherry-picked ") {
+				feedback = e.msg
+			}
+		}
+		_, isErr := h.feedbackError()
+		return feedback != "" || isErr
+	})
 	head := git.Resolve(ctx, root, "HEAD")
-	if h.a.noticeError || head == feature || !strings.HasPrefix(h.a.notice, "Cherry-picked ") {
-		t.Fatalf("cherry-pick: %q (HEAD %q, source %q)", h.a.notice, head, feature)
+	if _, isErr := h.feedbackError(); isErr || head == feature || !strings.HasPrefix(feedback, "Cherry-picked ") {
+		t.Fatalf("cherry-pick: %q (HEAD %q, source %q)", feedback, head, feature)
 	}
 	h.settleFrames(func() bool {
 		return h.a.focus.diffs[gitLogTab].log.selected == head

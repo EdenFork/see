@@ -11,6 +11,7 @@ import (
 	"see/internal/config"
 	"see/internal/git"
 	"see/internal/nav"
+	"see/internal/workspace"
 )
 
 func (a *App) resizedWorkspace(width, height int) {
@@ -87,7 +88,15 @@ func (a *App) captureSession() {
 	if a.cfg.Workspaces == nil {
 		a.cfg.Workspaces = make(map[string]config.Workspace)
 	}
-	workspace := config.Workspace{Layout: snapshot(a.layout), SidebarHidden: a.sidebarOff, Navigator: a.navigator, ChangesClosed: a.git.changesClosed, StashesClosed: a.git.stashesClosed, HistoryClosed: a.git.historyClosed, GitSplit: a.git.split, GitLogSplit: a.git.logSplit, WindowWidth: a.windowWidth, WindowHeight: a.windowHeight, Bookmarks: a.sessionBookmarks()}
+	var rightNavigator *int
+	if a.rightNavigator != navNone {
+		n := a.rightNavigator
+		rightNavigator = &n
+	}
+	workspace := config.Workspace{Layout: snapshot(a.layout), SidebarHidden: a.sidebarOff, Navigator: a.navigator, RightNavigator: rightNavigator, ChangesClosed: a.git.changesClosed, StashesClosed: a.git.stashesClosed, HistoryClosed: a.git.historyClosed, GitSplit: a.git.split, GitLogSplit: a.git.logSplit, WindowWidth: a.windowWidth, WindowHeight: a.windowHeight, Bookmarks: a.sessionBookmarks()}
+	if a.workspaceChanged {
+		workspace.Folders = savedWorkspaceFolders(a.workspaceFolders)
+	}
 	if a.regexToolWindow.initialized {
 		workspace.RegexToolX, workspace.RegexToolY = a.regexToolWindow.rect.X, a.regexToolWindow.rect.Y
 		workspace.RegexToolWidth, workspace.RegexToolHeight = a.regexToolWindow.rect.W, a.regexToolWindow.rect.H
@@ -97,7 +106,10 @@ func (a *App) captureSession() {
 		a.mergeStandaloneSession(workspace)
 		return
 	}
-	a.cfg.Workspaces[a.root] = workspace
+	if len(workspace.Folders) == 0 && !a.workspaceChanged && !a.isCodeWorkspace() {
+		workspace.Folders = slices.Clone(a.cfg.Workspaces[a.workspaceID].Folders)
+	}
+	a.cfg.Workspaces[a.workspaceID] = workspace
 }
 
 // mergeStandaloneSession merges this window's recovery tabs into the one
@@ -197,7 +209,7 @@ func (a *App) restoreSession() {
 	if a.root == "" && !a.ownsStandaloneSession {
 		return
 	}
-	s, ok := a.cfg.Workspaces[a.root]
+	s, ok := a.cfg.Workspaces[a.workspaceID]
 	if !ok {
 		return
 	}
@@ -210,6 +222,10 @@ func (a *App) restoreSession() {
 	a.sidebarOff = s.SidebarHidden
 	if s.Navigator >= navFiles && s.Navigator <= navBookmarks {
 		a.navigator = s.Navigator
+	}
+	if s.RightNavigator != nil && *s.RightNavigator >= navFiles && *s.RightNavigator <= navBookmarks {
+		a.rightNavigator = *s.RightNavigator
+		a.cfg.QuickHelpInspector = true
 	}
 	a.git.changesClosed, a.git.stashesClosed, a.git.historyClosed, a.git.split, a.git.logSplit = s.ChangesClosed, s.StashesClosed, s.HistoryClosed, s.GitSplit, s.GitLogSplit
 	a.openRestoredTerminals(s)
@@ -242,11 +258,24 @@ func (a *App) restoreSession() {
 				a.restoreDiffTab(g, *tab.Diff)
 				continue
 			}
-			key := tab.Path
-			if tab.PreviewTab {
-				key = markdownTab(tab.Path)
+			if !filepath.IsAbs(tab.Path) || (tab.PreviewTab && !isMarkdown(tab.Path)) {
+				continue
 			}
-			if !filepath.IsAbs(tab.Path) || g.has(key) || (tab.PreviewTab && !isMarkdown(tab.Path)) {
+			// A stored path is input like any other: the file may have been
+			// renamed between sessions, so its identity is the disk's spelling
+			// of it, as everywhere else — otherwise the restored document keys
+			// by the stale spelling and reopening the file by its true spelling
+			// splits it into two buffers of one file. Untitled drafts keep
+			// their synthetic path: nothing on disk spells it.
+			path := tab.Path
+			if !tab.Untitled {
+				path = workspace.DiskSpelling(tab.Path)
+			}
+			key := path
+			if tab.PreviewTab {
+				key = markdownTab(path)
+			}
+			if g.has(key) {
 				continue
 			}
 			if a.root == "" {
@@ -259,46 +288,60 @@ func (a *App) restoreSession() {
 				continue
 			}
 			pos := editor.Pos{Line: max(tab.Line, 0), Col: max(tab.Column, 0)}
-			if tab.Untitled && a.docs[tab.Path] == nil {
-				if !validDraftPath(tab.Path) {
+			if tab.Untitled && a.docs[path] == nil {
+				if !validDraftPath(path) {
 					continue
 				}
-				d := &doc{path: tab.Path, uri: uriOf(tab.Path), name: tab.Name, untitled: true, cache: &draftCache{}}
+				d := &doc{path: path, uri: uriOf(path), name: tab.Name, untitled: true, cache: &draftCache{}}
 				if d.name == "" {
 					d.name = "Untitled"
 				}
-				a.docs[tab.Path] = d
+				a.docs[path] = d
 				a.loadDoc(d)
 			}
 			if tab.PreviewTab {
-				d := a.docs[tab.Path]
+				d := a.docs[path]
 				if d == nil {
-					d = &doc{path: tab.Path, uri: uriOf(tab.Path), name: filepath.Base(tab.Path)}
-					a.docs[tab.Path] = d
+					d = &doc{path: path, uri: uriOf(path), name: filepath.Base(path)}
+					a.docs[path] = d
 					a.loadDoc(d)
 				}
 				g.addTab(key, len(g.order))
 				a.activateIn(g, key)
 				a.showLoaded(g, d)
 			} else {
-				a.openIn(g, tab.Path, goTo{pos: &pos, folds: tab.Folds})
+				a.openIn(g, path, goTo{pos: &pos, folds: tab.Folds})
 			}
 			if tab.MarkdownPreview {
 				if g.markdownPreview == nil {
 					g.markdownPreview = map[string]bool{}
 				}
-				g.markdownPreview[tab.Path] = true
+				g.markdownPreview[path] = true
 			}
 		}
+		// Active and Preview are stored spellings too: they match the
+		// restored tabs only under the same normalization. Diff tabs are
+		// keys, not paths, and stand as stored.
 		active := saved.Active
+		if active != "" && !isDiffTab(active) {
+			active = workspace.DiskSpelling(active)
+		}
 		if saved.ActivePreview {
 			active = markdownTab(active)
 		}
 		if g.has(active) {
 			g.active = active
 		}
-		if g.has(saved.Preview) {
-			g.preview = saved.Preview
+		preview := saved.Preview
+		if preview != "" && !isDiffTab(preview) {
+			if isMarkdownTab(preview) {
+				preview = markdownTab(workspace.DiskSpelling(tabPath(preview)))
+			} else {
+				preview = workspace.DiskSpelling(preview)
+			}
+		}
+		if g.has(preview) {
+			g.preview = preview
 		}
 		if g.active != "" {
 			g.mru = slices.DeleteFunc(g.mru, func(p string) bool { return p == g.active })
@@ -314,7 +357,7 @@ func (a *App) restoreSession() {
 		if focused == nil {
 			focused = a.groups()[0]
 		}
-		a.focus = focused
+		a.observeFocusedGroup(focused)
 		if p := a.tabFile(focused, focused.active); p != "" {
 			a.revealInTree(p)
 		}
@@ -352,7 +395,7 @@ func (a *App) restoreDiffTab(g *group, spec config.DiffTab) {
 	case spec.Commit != "" && spec.Path == "":
 		key = commitTab(spec.Commit)
 		v.rev, v.name = spec.Commit[:7], "Commit "+spec.Commit[:7]
-		v.commit = &commitView{commit: git.Commit{Hash: spec.Commit, Short: v.rev, Subject: v.name}, loading: true}
+		v.commit = newCommitView(git.Commit{Hash: spec.Commit, Short: v.rev, Subject: v.name})
 	case spec.Commit != "":
 		key, v.rev = commitFileTab(spec.Commit, spec.Path), spec.Commit[:7]
 	case spec.Path != "":
@@ -387,7 +430,7 @@ func isHash(s string) bool {
 // relGitPath reports whether p is a path in a repository, as git writes
 // one: relative, with slashes, and not out of it.
 func relGitPath(p string) bool {
-	return p != "" && !strings.HasPrefix(p, "/") && !filepath.IsAbs(p) && !slices.Contains(strings.Split(p, "/"), "..")
+	return workspace.ValidRel(p)
 }
 
 // pendingTab is a Git tab of the last session waiting to be read.
@@ -424,6 +467,7 @@ func (a *App) loadPendingTabs(repo bool) {
 			var (
 				cm      git.Commit
 				details git.CommitDetails
+				message git.Message
 				out     []byte
 				view    gitChangeView
 				err     error
@@ -431,7 +475,7 @@ func (a *App) loadPendingTabs(repo bool) {
 			switch {
 			case v.commit != nil:
 				if cm, err = git.ReadCommit(ctx, root, v.hash); err == nil {
-					details, err = git.Show(ctx, root, v.hash)
+					details, message, err = a.readCommitSummary(ctx, root, v.hash, cm.Email)
 				}
 			case v.hash != "":
 				out, err = git.CommitFileDiff(ctx, root, v.hash, git.FileStat{Path: v.name, OldPath: v.oldPath})
@@ -460,6 +504,7 @@ func (a *App) loadPendingTabs(repo bool) {
 				if v.commit != nil {
 					v.name = cm.Subject
 					v.commit.commit, v.commit.details, v.commit.loading = cm, details, false
+					v.commit.message = message
 				} else if v.change {
 					a.setGitChangeView(v, view, 0)
 				} else {

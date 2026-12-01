@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -13,30 +14,62 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"see/internal/proc"
 	"see/internal/search"
 	"see/internal/workspace"
 )
 
-// navigatorPane is the sidebar, over the window's material where there
-// is one: the navigator selector bar, then the navigator chosen.
+// navigatorPane is the primary sidebar, over the window's material where
+// there is one: the navigator selector bar, then the navigator chosen.
 func (a *App) navigatorPane(c *ui.Context, vibrant bool) {
 	pane := ui.Column(c).Fill().Background(sidebarColor(c, vibrant))
 	pane.Children(func() {
 		a.navigatorBar(c)
-		if a.navigator == navGit {
-			a.gitNavigator(c)
-		} else if a.navigator == navProblems {
-			a.problemsNavigator(c)
-		} else if a.navigator == navOutline {
-			a.outlineNavigator(c)
-		} else if a.navigator == navBookmarks {
-			a.bookmarksNavigator(c)
-		} else if a.navigator == navFind {
-			a.findNavigator(c)
-		} else {
-			a.projectNavigator(c)
-		}
+		a.navigatorContent(c, a.navigator)
 	})
+}
+
+type navigatorSegment struct {
+	icon  *ui.SVG
+	label string
+}
+
+// navigatorViewSpec is a navigator's icon and localized name wherever its
+// view appears: the primary selector, or the right sidebar after a move.
+func navigatorViewSpec(navigator int) (*ui.SVG, string) {
+	switch navigator {
+	case navFind:
+		return icSearch, locales.MsgFindNavigator()
+	case navGit:
+		return icGit, locales.MsgGitNavigator()
+	case navProblems:
+		return icProblems, problemText("problemsList")
+	case navOutline:
+		return icOutline, outlineText("outlineTitle")
+	case navBookmarks:
+		return icBookmark, bookmarkText("bookmarksTitle")
+	default:
+		return icFolder, locales.MsgProjectNavigator()
+	}
+}
+
+// navigatorContent draws one navigator without its selector bar. The right
+// sidebar uses the same views after a user moves one there.
+func (a *App) navigatorContent(c *ui.Context, navigator int) {
+	switch navigator {
+	case navGit:
+		a.gitNavigator(c)
+	case navProblems:
+		a.problemsNavigator(c)
+	case navOutline:
+		a.outlineNavigator(c)
+	case navBookmarks:
+		a.bookmarksNavigator(c)
+	case navFind:
+		a.findNavigator(c)
+	default:
+		a.projectNavigator(c)
+	}
 }
 
 func sidebarColor(c *ui.Context, vibrant bool) ui.Color {
@@ -44,6 +77,29 @@ func sidebarColor(c *ui.Context, vibrant bool) ui.Color {
 		return colors(c).Sidebar.Alpha(0.78)
 	}
 	return colors(c).Sidebar
+}
+
+// navigatorDrag is a whole sidebar view being moved to the secondary
+// sidebar, rather than a row inside that view.
+type navigatorDrag struct {
+	navigator int
+}
+
+func (a *App) moveNavigatorRight(navigator int) {
+	if navigator < navFiles || navigator > navBookmarks {
+		return
+	}
+	a.rightNavigator = navigator
+	a.cfg.QuickHelpInspector = true
+	a.setInspectorTab(inspectorNavigatorTab)
+	if a.navigator == navigator {
+		for next := navFiles; next <= navBookmarks; next++ {
+			if next != a.rightNavigator {
+				a.navigator = next
+				break
+			}
+		}
+	}
 }
 
 // thumbSpring moves the navigator bar's thumb: quick, with a little
@@ -55,16 +111,10 @@ func (a *App) navigatorBar(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Padding(0, 10, 10, 10).Children(func() {
 		const segW, segGap = 38, 2
-		segments := []struct {
-			icon  *ui.SVG
-			label string
-		}{
-			{icFolder, locales.MsgProjectNavigator()},
-			{icSearch, locales.MsgFindNavigator()},
-			{icGit, locales.MsgGitNavigator()},
-			{icProblems, problemText("problemsList")},
-			{icOutline, outlineText("outlineTitle")},
-			{icBookmark, bookmarkText("bookmarksTitle")},
+		segments := make([]navigatorSegment, 0, navBookmarks+1)
+		for navigator := navFiles; navigator <= navBookmarks; navigator++ {
+			icon, label := navigatorViewSpec(navigator)
+			segments = append(segments, navigatorSegment{icon: icon, label: label})
 		}
 		pill := ui.Row(c).FillWidth().Height(30).Radius(15).Clip().Background(t.Text.Alpha(0.06))
 		if c.Preferences().HighContrast {
@@ -81,6 +131,10 @@ func (a *App) navigatorBar(c *ui.Context) {
 					for i, s := range segments {
 						i, s := i, s
 						seg := parts.Segment(i).Width(segW).Height(24).Radius(12).Label(s.label).Tooltip(s.label)
+						seg.Drag(&navigatorDrag{navigator: i})
+						if seg.Dragging() {
+							a.navigatorDragging = true
+						}
 						seg.Children(func() {
 							color := colors(c).Muted
 							if i == a.navigator {
@@ -91,6 +145,12 @@ func (a *App) navigatorBar(c *ui.Context) {
 					}
 				})
 				if parts.Track.Changed() {
+					if a.navigator == a.rightNavigator {
+						a.rightNavigator = navNone
+						if a.cfg.InspectorTab == inspectorNavigatorTab {
+							a.setInspectorTab("quickhelp")
+						}
+					}
 					switch a.navigator {
 					case navGit:
 						a.refreshGit()
@@ -140,6 +200,8 @@ func (a *App) projectNavigatorContent(c *ui.Context) {
 		default:
 			a.fileTree(c, a.filter.roots)
 		}
+	case len(a.workspaceFolders) > 1 || a.isCodeWorkspace():
+		a.fileTree(c, a.workspaceFolderPaths())
 	default:
 		rootDir := a.dirs[a.root]
 		switch {
@@ -168,10 +230,19 @@ func (a *App) projectNavigatorContent(c *ui.Context) {
 // treeHeading is the navigator's title, as a source list's section: small
 // and muted, with what the filter matches at its side, and the actions on
 // the tree at its end.
+const (
+	workspaceTreeFontSize  float32 = 12
+	workspaceTreeRowHeight float32 = 24
+)
+
 func (a *App) treeHeading(c *ui.Context) {
 	ui.Row(c).FillWidth().Padding(4, 12, 4, sidebarInset+6).Gap(6).AlignItems(ui.Center).Children(func() {
-		folderGlyph(c, true, 15)
-		ui.Text(c, filepath.Base(a.root)).FontSize(12).Bold().SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		if a.isCodeWorkspace() || len(a.workspaceFolders) > 1 {
+			symbolIcon(c, icLayers, 15, colors(c).Muted)
+		} else {
+			folderGlyph(c, true, 15)
+		}
+		ui.Text(c, a.workspaceTitle()).FontSize(workspaceTreeFontSize).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		if a.filtering() {
 			detail := fmt.Sprintf("%d of %d", a.filter.matches, len(a.quick.files))
 			if a.quick.files == nil {
@@ -180,6 +251,9 @@ func (a *App) treeHeading(c *ui.Context) {
 			ui.Text(c, detail).FontSize(11).TextColor(colors(c).Dim).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		}
 		ui.Box(c).Grow(1)
+		if len(a.workspaceFolders) > 0 && a.multiRootWorkspacesEnabled() && glyphButton(c, icFolder, workspaceAddFolderLabel(), workspaceAddFolderLabel(), false, a.find.replacing).Clicked() {
+			a.addWorkspaceFolderDialog()
+		}
 		if glyphButton(c, icAdd, commandLabel("file.new"), locales.MsgNewFileInProject(), false, false).Clicked() {
 			a.beginEntry(a.entryTarget(), false)
 		}
@@ -267,7 +341,7 @@ func (a *App) activeProjectFile() string {
 }
 
 func (a *App) canRevealInProjectNavigator(path string) bool {
-	if a.root == "" || path == "" || path == a.root || !workspace.Within(a.root, path) || a.hiddenPath(path) {
+	if a.root == "" || path == "" || a.isWorkspaceFolder(path) || !a.withinWorkspace(path) || a.hiddenPath(path) {
 		return false
 	}
 	d := a.docs[path]
@@ -295,7 +369,7 @@ func (a *App) fileTree(c *ui.Context, roots []string) {
 			}
 		}
 	}
-	a.tree.Indent = 12
+	a.tree.Indent = treeRowStep
 	tree := ui.Outline(c, &a.tree, roots, a.children, func(p string) { a.treeItem(c, p) }).Grow(1).FillWidth().Padding(0, sidebarInset).Label(locales.Files())
 	a.tree.List.Handle.OnShortcut(c, ui.Cmd, ui.KeyC, func() {
 		if a.treeRow >= 0 && a.treeRow < a.tree.Rows() {
@@ -310,7 +384,7 @@ func (a *App) fileTree(c *ui.Context, roots []string) {
 		for i := range a.tree.Rows() {
 			if a.tree.Item(i) == a.reveal {
 				a.tree.List.Choose(i)
-				a.tree.List.ScrollTo(i, ui.Center)
+				a.tree.List.ScrollIntoView(i)
 				a.reveal = ""
 				break
 			}
@@ -319,7 +393,7 @@ func (a *App) fileTree(c *ui.Context, roots []string) {
 	// Enter renames the selected item on macOS; elsewhere it opens it.
 	if tree.Submitted() && a.treeRow >= 0 && a.treeRow < a.tree.Rows() {
 		p := a.tree.Item(a.treeRow)
-		if runtime.GOOS == "darwin" {
+		if runtime.GOOS == "darwin" && !a.isWorkspaceFolder(p) {
 			a.beginRename(p)
 		} else if a.isTreeDir(p) {
 			a.toggleDir(p)
@@ -349,6 +423,9 @@ func (a *App) openFromTree(path string, preview bool) {
 // isTreeDir reports whether a row is a folder, in the tree or in a
 // filter's tree.
 func (a *App) isTreeDir(p string) bool {
+	if a.isWorkspaceFolder(p) {
+		return true
+	}
 	if a.filtering() {
 		return a.filter.tree[p] != nil
 	}
@@ -389,8 +466,16 @@ func (a *App) treeItem(c *ui.Context, p string) {
 		return
 	}
 	e, _ := a.entry(p)
+	isWorkspaceRoot := (len(a.workspaceFolders) > 1 || a.isCodeWorkspace()) && a.isWorkspaceFolder(p)
+	if isWorkspaceRoot {
+		e = workspace.Entry{Name: a.workspaceFolderLabel(p), Path: p, Dir: true}
+	}
 	if a.filtering() {
-		e = workspace.Entry{Name: filepath.Base(p), Path: p, Dir: a.filter.tree[p] != nil}
+		name := filepath.Base(p)
+		if isWorkspaceRoot {
+			name = a.workspaceFolderLabel(p)
+		}
+		e = workspace.Entry{Name: name, Path: p, Dir: a.filter.tree[p] != nil}
 	}
 	name := e.Name
 	if name == "" {
@@ -400,20 +485,18 @@ func (a *App) treeItem(c *ui.Context, p string) {
 	// Extend the hit area into the outline's row padding and the
 	// sidebar's inset, to the sidebar's edge as AppKit's rows, keeping
 	// the disclosure arrow as a separate target.
-	row := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Margin(-3, 0).MarginEnd(-(6 + sidebarInset)).Padding(3, 0)
+	row := ui.Row(c).Grow(1).Height(workspaceTreeRowHeight).AlignItems(ui.Center).Gap(6).Margin(-3, 0).MarginEnd(-(6 + sidebarInset)).Padding(3, 0)
 	row.Children(func() {
-		if e.Dir {
-			folderGlyph(c, a.tree.Open.Has(p), 16)
-		} else {
-			fileIcon(c, name, 16)
-		}
 		if a.renameEntry != nil && a.renameEntry.path == p {
+			treeIcon(c, name, e.Dir, a.tree.Open.Has(p), 16)
 			a.renameField(c, a.renameEntry)
 			return
 		}
-		t := ui.Text(c, name).SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(1)
-		if dim {
-			t.TextColor(colors(c).Dim)
+		t := treeLabel(c, treeLabelOptions{
+			Name: name, Dir: e.Dir, Open: a.tree.Open.Has(p), IconSize: 16, FontSize: workspaceTreeFontSize, Dim: dim, Project: isWorkspaceRoot,
+		})
+		if isWorkspaceRoot {
+			t.FontWeight(500)
 		}
 		if e.Link {
 			t.Italic()
@@ -422,8 +505,8 @@ func (a *App) treeItem(c *ui.Context, p string) {
 		if d := a.docs[p]; d != nil && d.gone {
 			t.Strikethrough()
 		}
-		if rel, err := filepath.Rel(a.root, p); err == nil {
-			status := a.git.decor[filepath.Join(a.realRoot, rel)]
+		if rel, err := filepath.Rel(a.git.root, p); err == nil && a.git.root != "" && !isWorkspaceRoot {
+			status := a.git.decor[filepath.Join(a.git.root, rel)]
 			if status != 0 {
 				ui.Box(c).Grow(1)
 				ui.Row(c).Padding(0, 12+sidebarInset+6, 0, 0).Shrink(0).Children(func() {
@@ -438,6 +521,15 @@ func (a *App) treeItem(c *ui.Context, p string) {
 	})
 	services := c.Services()
 	row.ContextMenu(func(m *ui.Menu) {
+		if isWorkspaceRoot && a.multiRootWorkspacesEnabled() {
+			if m.Item(workspaceAddFolderLabel()).Disabled(a.find.replacing).Chosen() {
+				a.addWorkspaceFolderDialog()
+			}
+			if m.Item(workspaceRemoveFolderLabel()).Disabled(len(a.workspaceFolders) <= 1 || a.find.replacing).Chosen() {
+				a.removeWorkspaceFolder(p)
+			}
+			m.Separator()
+		}
 		dir := p
 		if !e.Dir {
 			dir = filepath.Dir(p)
@@ -449,7 +541,7 @@ func (a *App) treeItem(c *ui.Context, p string) {
 			a.beginEntry(dir, true)
 		}
 		m.Separator()
-		if m.Item(locales.MsgRenameEllipsis()).Chosen() {
+		if !isWorkspaceRoot && m.Item(locales.MsgRenameEllipsis()).Chosen() {
 			a.beginRename(p)
 		}
 		if m.Item(locales.Copy()).Chosen() {
@@ -458,16 +550,18 @@ func (a *App) treeItem(c *ui.Context, p string) {
 		if m.Item(locales.MsgCopyPath()).Chosen() {
 			services.WriteClipboard(p)
 		}
-		if runtime.GOOS == "darwin" && !e.Dir && m.Item(locales.QuickLook()).Chosen() {
+		if runtime.GOOS == "darwin" && !isWorkspaceRoot && !e.Dir && m.Item(locales.QuickLook()).Chosen() {
 			if err := a.host.PreviewItem(p); err != nil {
-				a.note(locales.MsgCouldNotPreviewFile()+err.Error(), true)
+				a.fail(locales.MsgCouldNotPreviewFile() + err.Error())
 			}
 		}
 		if m.Item(showInFolderLabel()).Chosen() {
 			mygo.Shell.ShowItemInFolder(p)
 		}
 		if !e.Dir && m.Item(locales.MsgOpenWithExternalEditor()).Chosen() {
-			_ = mygo.Shell.OpenPath(p)
+			if err := mygo.Shell.OpenPath(p); err != nil {
+				a.fail(locales.MsgCouldNotOpen() + filepath.Base(p) + ": " + err.Error())
+			}
 		}
 		if !e.Dir {
 			if m.Item(commandLabel("history.file")).Chosen() {
@@ -488,7 +582,7 @@ func (a *App) treeItem(c *ui.Context, p string) {
 			}
 		}
 		m.Separator()
-		if m.Item(locales.MoveToTrash()).Chosen() {
+		if !isWorkspaceRoot && m.Item(locales.MoveToTrash()).Chosen() {
 			a.requestTrash(p)
 		}
 	})
@@ -603,10 +697,10 @@ func (a *App) findNavigator(c *ui.Context) {
 func (a *App) savedFindMenu(c *ui.Context) {
 	f := &a.find
 	current := f.currentQuery()
-	queries := a.cfg.SavedFindQueries[a.root]
+	queries := a.cfg.SavedFindQueries[a.workspaceID]
 	saved := slices.Contains(queries, current)
 	label := locales.MsgSavedFindQueries()
-	glyphButton(c.Key("saved-find-queries"), icBookmark, label, label, saved, a.root == "" || f.replacing).
+	glyphButton(c.Key("saved-find-queries"), icBookmark, label, label, saved, a.workspaceID == "" || f.replacing).
 		Size(24, 24).Center().PopoverMenuButton(func(m *ui.Menu) {
 		m.MaxWidth(320)
 		action := locales.MsgSaveFindQuery()
@@ -640,10 +734,7 @@ func (a *App) savedFindMenu(c *ui.Context) {
 			}
 			item := m.Item(query.Query).Checked(query == current)
 			if len(details) > 0 {
-				subtitle := strings.Join(details, " · ")
-				item.Subtitle(subtitle).Tooltip(query.Query + "\n" + subtitle)
-			} else {
-				item.Tooltip(query.Query)
+				item.Subtitle(strings.Join(details, " · "))
 			}
 			if item.Chosen() {
 				a.rerunSavedFindQuery(query)
@@ -659,6 +750,8 @@ func (a *App) findSummary(c *ui.Context) {
 	switch {
 	case f.err != nil && f.err == search.ErrNoRipgrep:
 		msg, color = "Finding needs ripgrep: install it in Settings, or "+search.InstallHint()+".", colors(c).Err
+	case f.err != nil && errors.Is(f.err, proc.ErrUntrustedExecutable):
+		msg, color = "Finding is off: executables inside this workspace are never run. Install ripgrep in Settings, or "+search.InstallHint()+".", colors(c).Err
 	case f.err != nil:
 		msg, color = f.err.Error(), colors(c).Err
 	case f.running && f.stats.Matches == 0:
@@ -685,7 +778,7 @@ func (a *App) findRow(c *ui.Context, k findKey) {
 		ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Children(func() {
 			fileIcon(c, filepath.Base(k.path), 14)
 			ui.Text(c, filepath.Base(k.path)).Bold().SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(0)
-			if dir := filepath.Dir(workspace.RelPath(a.root, k.path)); dir != "." {
+			if dir := filepath.Dir(a.workspacePath(k.path)); dir != "." {
 				ui.Text(c, dir).FontSize(11).TextColor(colors(c).Dim).SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(1)
 			}
 			ui.Box(c).Grow(1)

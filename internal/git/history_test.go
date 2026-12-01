@@ -41,7 +41,7 @@ func newRepo(t *testing.T, initOpts ...string) (string, func(args ...string) str
 	ctx := context.Background()
 	run := func(args ...string) string {
 		t.Helper()
-		args = append([]string{"-c", "user.name=See", "-c", "user.email=see@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)
+		args = append([]string{"-c", "user.name=See", "-c", "user.email=see@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgSign=false", "-c", "init.defaultBranch=main"}, args...)
 		out, err := Command(ctx, root, args...)
 		if err != nil {
 			t.Fatalf("git %v: %v", args, err)
@@ -201,13 +201,15 @@ func TestLogGraphAndShow(t *testing.T) {
 			t.Fatalf("page boundary changed topology for %s: %+v vs %+v", commit.Short, commit, want)
 		}
 	}
-	// The merge opens a second lane, which ends in the first commit.
+	// The merge opens a second lane. Side work's parent waits in it, so
+	// the first commit ends there, with one line per parent and no hash
+	// waiting in two lanes at once.
 	if commits[0].Lane != 0 || len(commits[0].After) != 2 {
 		t.Fatalf("merge: lane %d, after %q", commits[0].Lane, commits[0].After)
 	}
 	last := commits[3]
-	if last.Lane != 0 || len(last.MergeFromLanes) != 1 || len(last.After) != 0 {
-		t.Fatalf("first: lane %d, from %v, after %q", last.Lane, last.MergeFromLanes, last.After)
+	if last.Lane != 1 || len(last.After) != 0 {
+		t.Fatalf("first: lane %d, after %q", last.Lane, last.After)
 	}
 
 	d, err := Show(ctx, root, commits[3].Hash)
@@ -332,5 +334,47 @@ func TestCommitPatch(t *testing.T) {
 	out, err = CommitPatch(ctx, root, "HEAD~1")
 	if err != nil || !strings.Contains(string(out), "+1\n") {
 		t.Fatalf("first commit: %v\n%s", err, out)
+	}
+}
+
+func TestDeleteBranchAndTag(t *testing.T) {
+	root, run := newRepo(t)
+	ctx := context.Background()
+	run("commit", "--allow-empty", "-qm", "first")
+	run("branch", "feature")
+	run("tag", "v1.0")
+
+	if err := DeleteBranch(ctx, root, "main"); err == nil {
+		t.Fatal("deleted the current branch")
+	}
+	if err := DeleteBranch(ctx, root, "feature"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(run("branch", "--list", "feature")); got != "" {
+		t.Fatalf("branch remains: %q", got)
+	}
+	if err := DeleteTag(ctx, root, "v1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(run("tag", "--list", "v1.0")); got != "" {
+		t.Fatalf("tag remains: %q", got)
+	}
+}
+
+func TestDeleteRemoteBranch(t *testing.T) {
+	root, run := newRepo(t)
+	ctx := context.Background()
+	run("commit", "--allow-empty", "-qm", "first")
+	run("branch", "feature")
+	remote := t.TempDir()
+	run("init", "--bare", "-q", remote)
+	run("remote", "add", "origin", remote)
+	run("push", "-q", "origin", "feature")
+
+	if err := DeleteRemoteBranch(ctx, root, "origin", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("ls-remote", "--heads", "origin"); strings.Contains(out, "feature") {
+		t.Fatalf("remote branch remains:\n%s", out)
 	}
 }
