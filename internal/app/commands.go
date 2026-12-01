@@ -239,11 +239,12 @@ func commandsFor(goos string) []command {
 		addEditorCommand("transform.joinLines", "Join Lines", editor.JoinLines),
 		addEditorCommand("transform.trimTrailingWhitespace", "Trim Trailing Whitespace", editor.TrimTrailingWhitespace),
 	)
+	english := locales.In("en")
 	for n := 1; n <= 9; n++ {
-		label := locales.CommandSelectTab(n)
+		label := english.CommandSelectTab(n)
 		id := fmt.Sprintf("tab.select%d", n)
 		if n == 9 {
-			label = locales.CommandSelectLastTab()
+			label = english.CommandSelectLastTab()
 			id = "tab.selectLast"
 		}
 		cmds = append(cmds, command{id, label, "Cmd+", fmt.Sprint(n), ui.Cmd, ui.Key1 + ui.Key(n-1), func(a *App) { a.activateTabNumber(n) }})

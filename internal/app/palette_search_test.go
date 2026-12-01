@@ -71,6 +71,12 @@ func TestPaletteEnglishQueryFindsChineseOnlyCommand(t *testing.T) {
 	if len(ids) == 0 || ids[0] != "font.bigger" {
 		t.Fatalf("exact id query should rank the command first: %v", ids[:min(3, len(ids))])
 	}
+	for query, id := range map[string]string{"Select Tab 2": "tab.select2", "Select Last Tab": "tab.selectLast"} {
+		ids := rankedCommandIDs(t, h, query)
+		if len(ids) == 0 || ids[0] != id {
+			t.Errorf("%q should rank %s first under zh-Hans, got %v", query, id, ids)
+		}
+	}
 }
 
 func TestPaletteExactIDRanksFirst(t *testing.T) {
