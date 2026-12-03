@@ -215,6 +215,7 @@ func Main() {
 		welcome.OnFocus(func() { activate(primary); a.clearNotifyIncoming() })
 		createProject = func(path string) { openProject(path, false) }
 		openProject = func(path string, newWindow bool) *projectWindow {
+			path = workspace.ProjectDirectory(path)
 			a.showWelcome = false
 			wins.sync(nil)
 			if path != "" && !newWindow {
@@ -609,6 +610,9 @@ func Main() {
 			if p.app.csharpLSP != nil {
 				p.app.csharpLSP.StopWait(2 * time.Second)
 			}
+			for _, server := range p.app.customLSPs {
+				server.StopWait(2 * time.Second)
+			}
 		}
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -619,6 +623,15 @@ func Main() {
 // projectHolding is the open window whose folder holds path, the
 // innermost when folders nest.
 func projectHolding(projects []*projectWindow, path string) *projectWindow {
+	if dir := workspace.ProjectDirectory(path); dir != path {
+		root := workspace.DiskSpelling(dir)
+		for _, p := range projects {
+			if p.app.root == root && (p.win == nil || !p.win.IsDestroyed()) {
+				return p
+			}
+		}
+		return nil
+	}
 	path = workspace.DocPath("", "", path)
 	for _, p := range projects {
 		if p.win != nil && p.win.IsDestroyed() {

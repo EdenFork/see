@@ -48,6 +48,9 @@ func ConfiguredLanguage(spec config.LSPConfig) func(path string) string {
 		if IsCSharp(path) && (ok || slices.Contains(spec.Languages, "csharp")) {
 			return "csharp"
 		}
+		if strings.EqualFold(filepath.Ext(path), ".swift") && (ok || slices.Contains(spec.Languages, "swift")) {
+			return "swift"
+		}
 		return ""
 	}
 }
@@ -74,6 +77,9 @@ func ConfiguredCovers(spec config.LSPConfig) func(path string) bool {
 // fileLanguage is what the built-in servers call path's language, so a
 // server configured by language matches the same files.
 func fileLanguage(path string) string {
+	if strings.EqualFold(filepath.Ext(path), ".swift") {
+		return "swift"
+	}
 	if IsCSharp(path) {
 		return "csharp"
 	}
@@ -176,9 +182,9 @@ func NewConfiguredServer(spec config.LSPConfig, root string, folders []lsp.Works
 	})
 }
 
-// ConfiguredSpecs drops configured servers that cannot apply: nameless,
-// commandless, or covering no file.
-func ConfiguredSpecs(specs []config.LSPConfig) []config.LSPConfig {
+// WorkspaceSpecs includes SourceKit-LSP unless a user-configured server
+// already handles Swift.
+func WorkspaceSpecs(specs []config.LSPConfig) []config.LSPConfig {
 	out := specs[:0:0]
 	for _, s := range specs {
 		if s.Name == "" || len(s.Command) == 0 {
@@ -189,5 +195,14 @@ func ConfiguredSpecs(specs []config.LSPConfig) []config.LSPConfig {
 		}
 		out = append(out, s)
 	}
+	for _, spec := range out {
+		if ConfiguredCovers(spec)("file.swift") {
+			return out
+		}
+	}
+	out = append(out, config.LSPConfig{
+		Name: "sourcekit-lsp", Languages: []string{"swift"}, Command: []string{"sourcekit-lsp"},
+		InitializationOptions: map[string]any{"backgroundIndexing": true},
+	})
 	return out
 }

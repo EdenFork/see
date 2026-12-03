@@ -288,6 +288,8 @@ func (a *App) activeServer() (state langserver.State, serverErr error, name stri
 		idx := a.customIndex(m)
 		if st, ok := a.customStates[idx]; ok {
 			state, serverErr, name = st.state, st.err, a.customLSPSpecs[idx].Name
+		} else {
+			state, serverErr, name = langserver.Off, nil, m.Name()
 		}
 		if idx >= 0 {
 			retry = func() { a.retryCustomLSP(idx) }

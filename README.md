@@ -68,7 +68,7 @@ Use `see` or `see .` for the current folder, `see /path/to/project` to open a fo
 - **Read** — open several folders in separate windows, keep files in tabs, and arrange editors side by side or one below another.
 - **Search and replace** — find and replace text in the current file or across the workspace. Workspace search supports case, whole-word, regular expression, and path filters.
 - **Jump** — reach files by fuzzy name, search workspace symbols, and step back and forward through your reading history.
-- **Understand** — definitions, references, callers, diagnostics, and hover help through language servers, including Go, TypeScript, JavaScript, and C#.
+- **Understand** — definitions, references, callers, diagnostics, and hover help through language servers, including Go, TypeScript, JavaScript, C#, and Swift.
 - **Review** — stage, unstage, commit, and discard changes, open a change as a diff tab, and see each file's status and line counts beside it in the navigator.
 - **Resolve merge conflicts** — open a file under **Conflicted Files** in the Git navigator. Compare **Current** and **Incoming**, then keep either side or both (current first) for each conflict. **Save & Stage** stages the resolved file without committing. Resolve binary conflicts and file deletions with Git; to keep a manually edited text file, review it before staging it in See.
 - **Compare branches** — choose a local or remote base in the Git navigator to review files changed since the branches diverged, including current working-tree changes.
@@ -145,6 +145,7 @@ Language support comes from external servers. See installs and manages the ones 
 | [gopls](https://go.dev/gopls/) | Go definitions and hover help | **Settings → Code Intelligence**, `SEE_GOPLS`, `PATH`, or Go's bin directories |
 | **tsrs** | TypeScript and JavaScript support | **Settings → Code Intelligence**, `SEE_TYPESCRIPT_LANGUAGE_SERVER`, or `PATH` |
 | **csharp-ls** | C# code navigation and editor assistance | `SEE_CSHARP_LS`, `PATH`, or the .NET global tools directory |
+| **sourcekit-lsp** | Swift code navigation and editor assistance | Xcode or a Swift toolchain on `PATH` |
 
 Tools you install from Settings live in See's application data folder (`~/Library/Application Support/See` on macOS) and are never written into the workspace. See downloads ripgrep's release for your platform and checks it against the published SHA-256, builds gopls with your Go toolchain — so Go must be installed and on `PATH` first — and installs tsrs with Bun, or npm if Bun is unavailable. A copy See installed is used before one on `PATH`; remove it in Settings to go back to your own. Quick Open lists files without ripgrep.
 
@@ -233,11 +234,19 @@ Settings and recent folders are stored in `See/config.json` under the operating 
 
 #### Language servers
 
-See wires in gopls, tsrs, clangd, cmake-language-server, and csharp-ls for the files they cover.
+See wires in gopls, tsrs, clangd, cmake-language-server, csharp-ls, and sourcekit-lsp for the files they cover.
 
 C# 项目使用 `csharp-ls`。安装 .NET 11 SDK 后运行 `dotnet tool install --global csharp-ls`，在 See 中打开包含 `.csproj` 或解决方案的文件夹，信任该文件夹后打开 `.cs` 文件即可跳转到定义、查看悬停帮助和查找引用。可在「设置 → 代码智能」查看服务器状态。See 会在 `PATH` 和 .NET 全局工具目录中查找，也可以用 `SEE_CSHARP_LS` 指定可执行文件的绝对路径。
 
 如果仓库根目录没有项目或解决方案，也可以直接打开仓库。例如，Unity 生成了 `client/client.sln`，且其他可见的一级子目录里没有解决方案时，See 会优先用它解析 `client/Assets` 中的脚本。多个同级解决方案仍由 `csharp-ls` 自动选择。
+
+Swift 项目使用 `sourcekit-lsp`。打开包含 `Package.swift` 的文件夹或它的上层仓库，在 See 中信任该工作区。首次索引完成后，在 `.swift` 文件中按 F12 即可跨文件跳到定义。
+
+也可以用 See 打开 `.xcodeproj`，文件树会显示工程所在目录中的源码。要让 SourceKit-LSP 使用 Xcode 的编译条件和索引，先安装 `xcode-build-server`（macOS 可用 `brew install xcode-build-server`），然后在 `.xcodeproj` 所在目录运行以下命令，将示例中的工程名和 scheme 换成自己的。用 Xcode 构建该 scheme 一次，再用 See 打开工程或上层仓库。工程已有对应的 `buildServer.json` 时可直接复用。
+
+```sh
+xcode-build-server config -project MyApp.xcodeproj -scheme MyApp
+```
 
 Point See at another server with the `lsp` array of the configuration file:
 

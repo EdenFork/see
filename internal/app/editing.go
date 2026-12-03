@@ -29,7 +29,9 @@ func (a *App) openFileDialog() {
 			case err != nil:
 				a.fail(locales.MsgCouldNotShowTheFileDialog() + err.Error())
 			case p != "":
-				if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(p), ".code-workspace") {
+				if dir := workspace.ProjectDirectory(p); dir != p {
+					a.openProject(dir)
+				} else if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(p), ".code-workspace") {
 					a.openWorkspace(p)
 				} else if a.root == "" {
 					a.showWelcome = false

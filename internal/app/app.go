@@ -700,7 +700,7 @@ func (a *App) openWorkspace(dir string) {
 		a.welcomeNote = locales.Catalog.Format(i18n.Locale(), "msgCouldNotOpenSPath", map[string]any{"path": dir, "reason": describeErr(err)})
 		return
 	}
-	workspaceID = filepath.Clean(workspaceID)
+	workspaceID = workspace.ProjectDirectory(filepath.Clean(workspaceID))
 	var folders []workspace.Folder
 	var settings workspace.Settings
 	isCodeWorkspace := strings.EqualFold(filepath.Ext(workspaceID), ".code-workspace")
@@ -819,7 +819,7 @@ func (a *App) initLanguageServers() {
 	}, a.diagnosticsHandler(gen), a.serverLog("cmake-language-server"))
 	a.wireApplyEdit(a.clangLSP)
 	a.wireApplyEdit(a.cmakeLSP)
-	a.customLSPSpecs = languages.ConfiguredSpecs(a.cfg.LSP)
+	a.customLSPSpecs = languages.WorkspaceSpecs(a.cfg.LSP)
 	a.customLSPs = map[int]*langserver.Server{}
 	a.customCovers = map[int]func(string) bool{}
 	a.customStates = map[int]struct {

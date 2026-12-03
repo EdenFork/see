@@ -11,6 +11,14 @@
     "infoPlist": {
       "CFBundleDocumentTypes": [
         {
+          "CFBundleTypeName": "Xcode Project",
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "com.apple.xcode.project"
+          ]
+        },
+        {
           "CFBundleTypeName": "Folder",
           "CFBundleTypeRole": "Viewer",
           "LSHandlerRank": "Alternate",

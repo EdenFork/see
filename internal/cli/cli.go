@@ -377,7 +377,7 @@ func OpenRequest(args []string, wd string) (Request, bool) {
 		if err != nil || req.Project == "" {
 			return req, false
 		}
-		req.Project = workspace.DiskSpelling(req.Project)
+		req.Project = workspace.DiskSpelling(workspace.ProjectDirectory(req.Project))
 		return req, true
 	case len(args) > 1 && args[0] == OpenDiffArg:
 		rest = args[1:]
@@ -428,5 +428,5 @@ func Split(path string) (dir, file string) {
 	if fi, err := os.Stat(path); err == nil && !fi.IsDir() {
 		return filepath.Dir(path), path
 	}
-	return path, ""
+	return workspace.ProjectDirectory(path), ""
 }

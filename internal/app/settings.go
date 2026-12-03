@@ -1125,7 +1125,11 @@ func (a *App) intelligencePane(c *ui.Context) {
 			}
 			a.toolRow(c.Key(row.id), row)
 		}
-		for i, spec := range a.customLSPSpecs {
+		specs := a.customLSPSpecs
+		if a.root == "" {
+			specs = languages.WorkspaceSpecs(a.cfg.LSP)
+		}
+		for i, spec := range specs {
 			ui.Box(c).Height(1).FillWidth().Background(theme.Of(c).Separator)
 			st := struct {
 				state langserver.State
