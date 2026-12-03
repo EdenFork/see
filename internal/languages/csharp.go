@@ -13,12 +13,59 @@ import (
 	"see/internal/lsp"
 	"see/internal/shellpath"
 	"see/internal/uri"
+	"see/internal/workspace"
 )
 
 var ErrNoCSharpLS = errors.New("csharp-ls is not installed")
 
 func IsCSharp(path string) bool {
 	return strings.EqualFold(filepath.Ext(path), ".cs")
+}
+
+// Prefer an unambiguous solution at the workspace root or one level below.
+// Recursive discovery can select a larger solution from a nested worktree.
+func csharpSolution(root string) string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	solutions, hasProject := csharpProjectFiles(root, entries)
+	if len(solutions) == 0 && !hasProject {
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || workspace.Ignored(entry.Name()) {
+				continue
+			}
+			dir := filepath.Join(root, entry.Name())
+			children, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			found, _ := csharpProjectFiles(dir, children)
+			solutions = append(solutions, found...)
+			if len(solutions) > 1 {
+				return ""
+			}
+		}
+	}
+	if len(solutions) == 1 {
+		return solutions[0]
+	}
+	return ""
+}
+
+func csharpProjectFiles(dir string, entries []os.DirEntry) (solutions []string, hasProject bool) {
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		case ".sln", ".slnx":
+			solutions = append(solutions, filepath.Join(dir, entry.Name()))
+		case ".csproj", ".fsproj":
+			hasProject = true
+		}
+	}
+	return solutions, hasProject
 }
 
 func FindCSharpLS(root string) (string, error) {
@@ -83,7 +130,13 @@ func NewCSharpServer(root string, folders []lsp.WorkspaceFolder, onState func(la
 			if err != nil {
 				return nil, err
 			}
-			return lsp.Start(ctx, p, nil, lsp.Options{
+			var args []string
+			if len(folders) <= 1 {
+				if solution := csharpSolution(root); solution != "" {
+					args = []string{"--solution", solution}
+				}
+			}
+			return lsp.Start(ctx, p, args, lsp.Options{
 				RootPath: root, RootURI: uri.FromPath(root), WorkspaceFolders: folders,
 				ServerID: "csharp-ls", Name: filepath.Base(root), Env: csharpRuntimeEnv(root), Logf: logf, OnExit: onExit,
 			})

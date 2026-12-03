@@ -229,6 +229,8 @@ See wires in gopls, tsrs, clangd, cmake-language-server, and csharp-ls for the f
 
 C# 项目使用 `csharp-ls`。安装 .NET 11 SDK 后运行 `dotnet tool install --global csharp-ls`，在 See 中打开包含 `.csproj` 或解决方案的文件夹，信任该文件夹后打开 `.cs` 文件即可跳转到定义、查看悬停帮助和查找引用。可在「设置 → 代码智能」查看服务器状态。See 会在 `PATH` 和 .NET 全局工具目录中查找，也可以用 `SEE_CSHARP_LS` 指定可执行文件的绝对路径。
 
+如果仓库根目录没有项目或解决方案，也可以直接打开仓库。例如，Unity 生成了 `client/client.sln`，且其他可见的一级子目录里没有解决方案时，See 会优先用它解析 `client/Assets` 中的脚本。多个同级解决方案仍由 `csharp-ls` 自动选择。
+
 Point See at another server with the `lsp` array of the configuration file:
 
 ```json

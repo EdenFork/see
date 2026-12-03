@@ -9,6 +9,41 @@ import (
 	"see/internal/config"
 )
 
+func TestCSharpSolution(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{"repository", []string{"client/Game.sln", "client/Game.csproj", ".copies/Game.sln", ".copies/client/Game.sln", "tools/generator/Tools.sln", "build/Cached.sln"}, "client/Game.sln"},
+		{"root solution", []string{"Game.slnx", "example/Example.sln"}, "Game.slnx"},
+		{"root project", []string{"Game.csproj", "example/Example.sln"}, ""},
+		{"sibling solutions", []string{"one/Game.sln", "two/Tools.slnx"}, ""},
+		{"multiple root solutions", []string{"Game.sln", "Tools.slnx", "example/Example.sln"}, ""},
+		{"loose sources", []string{"scripts/Hello.cs"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, file := range tc.files {
+				path := filepath.Join(root, file)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := tc.want
+			if want != "" {
+				want = filepath.Join(root, want)
+			}
+			if got := csharpSolution(root); got != want {
+				t.Errorf("solution = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestFindCSharpLSGlobalTool(t *testing.T) {
 	t.Setenv("SEE_CSHARP_LS", "")
 	t.Setenv("PATH", t.TempDir())
