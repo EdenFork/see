@@ -2,6 +2,11 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.3.17.eden
+
+- 打开已构建过的 Xcode 工程（`.xcodeproj` 或 `.xcworkspace`）时，See 会自动从 Xcode 的 `DerivedData` 构建日志（支持项目内 `build/DerivedData` 与 Xcode 默认 `DerivedData`）提取编译参数与索引路径，在 See 自身缓存目录生成外置 `compile_commands.json` 并传给 `sourcekit-lsp`。无需在项目中生成 `buildServer.json`，也无需安装 `xcode-build-server`，即可解析 SPM 依赖与跨模块跳转定义；工程已有 `buildServer.json` 或 `.bsp/*.json` 时继续优先复用。
+- 支持直接用 See 打开 `.xcworkspace`；默认忽略 `.build` 和 `.swiftpm` 目录；外部创建或更新 `buildServer.json` 后会自动重启 SourceKit-LSP，并在「设置 → 代码智能」将内置 Swift 语言服务器显示为 `Swift`。
+
 ## 0.3.16.eden
 
 - Swift 文件支持通过 SourceKit-LSP 跳转到定义。打开并信任 SwiftPM 项目，等待索引完成后即可按 F12 跨文件跳转。
