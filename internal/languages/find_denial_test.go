@@ -59,6 +59,7 @@ func TestExplicitEnvCandidatesReportDenial(t *testing.T) {
 		find func(string) (string, error)
 	}{
 		{"SEE_CLANGD", "clangd", FindClangd},
+		{"SEE_CSHARP_LS", "csharp-ls", FindCSharpLS},
 		{"SEE_CMAKE_LANGUAGE_SERVER", "cmake-language-server", FindCMakeServer},
 		{"SEE_TYPESCRIPT_LANGUAGE_SERVER", "tsrs", FindTypeScript},
 	} {

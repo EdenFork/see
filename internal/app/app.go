@@ -180,6 +180,7 @@ type App struct {
 	lsp         *langserver.Server
 	serverEpoch uint64
 	cmakeLSP    *langserver.Server
+	csharpLSP   *langserver.Server
 	cmakeState  langserver.State
 	cmakeErr    error
 	clangLSP    *langserver.Server
@@ -840,6 +841,16 @@ func (a *App) initLanguageServers() {
 			})
 		}, a.diagnosticsHandler(gen), a.serverLog(name))
 		a.wireApplyEdit(a.customLSPs[i])
+	}
+	if a.customServerFor(".cs") == nil {
+		a.csharpLSP = languages.NewCSharpServer(root, folders, func(s langserver.State, err error) {
+			a.post.Post(func() {
+				if a.gen == gen && a.serverEpoch == epoch {
+					a.serverStateLog("csharp-ls", s, err)
+				}
+			})
+		}, a.diagnosticsHandler(gen), a.serverLog("csharp-ls"))
+		a.wireApplyEdit(a.csharpLSP)
 	}
 }
 
@@ -2075,6 +2086,8 @@ func (a *App) lspFailure(err error) {
 		a.fail(locales.MsgInstallCmakeLanguageServerAndMakeItAvailable())
 	case errors.Is(err, languages.ErrNoClangd):
 		a.fail(locales.MsgInstallClangdAndMakeItAvailableOnPATH())
+	case errors.Is(err, languages.ErrNoCSharpLS):
+		a.fail(locales.MsgInstallCSharpLS())
 	case errors.Is(err, languages.ErrNoTypeScriptServer):
 		a.fail(locales.MsgInstallTheTypeScriptLanguageServerInSettingsThen())
 	case errors.Is(err, context.DeadlineExceeded):
@@ -2160,6 +2173,9 @@ func (a *App) serverFor(path string) *langserver.Server {
 	}
 	if languages.ClangLanguage(path) != "" {
 		return a.clangLSP
+	}
+	if a.csharpLSP != nil && languages.IsCSharp(path) {
+		return a.csharpLSP
 	}
 	// A configured server handles what no built-in server claims.
 	for i := range a.customLSPSpecs {
@@ -2578,6 +2594,14 @@ func (a *App) retryCMake() {
 		a.cmakeLSP.Retry()
 		a.cmakeState, a.cmakeErr = a.cmakeLSP.Status()
 		a.openServerDocuments(a.cmakeLSP)
+	}
+}
+
+func (a *App) retryCSharp() {
+	if m := a.csharpLSP; m != nil {
+		a.invalidateHover()
+		m.Retry()
+		a.openServerDocuments(m)
 	}
 }
 

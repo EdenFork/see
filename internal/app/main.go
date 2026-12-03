@@ -619,6 +619,9 @@ func Main() {
 			if p.app.tsLSP != nil {
 				p.app.tsLSP.StopWait(2 * time.Second)
 			}
+			if p.app.csharpLSP != nil {
+				p.app.csharpLSP.StopWait(2 * time.Second)
+			}
 		}
 	})
 	if err := mygo.App.Run(); err != nil {

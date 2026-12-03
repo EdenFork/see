@@ -280,6 +280,9 @@ func (a *App) activeServer() (state langserver.State, serverErr error, name stri
 		state, serverErr, name, retry = a.clangState, a.clangErr, "clangd", a.retryClangd
 	case languages.CMakeLanguage(path) != "":
 		state, serverErr, name, retry = a.cmakeState, a.cmakeErr, "cmake-language-server", a.retryCMake
+	case a.csharpLSP != nil && languages.IsCSharp(path):
+		state, serverErr = a.csharpLSP.Status()
+		return state, serverErr, a.csharpLSP.Name(), a.retryCSharp
 	}
 	if m := a.customServerFor(path); m != nil {
 		idx := a.customIndex(m)

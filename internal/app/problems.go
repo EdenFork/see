@@ -172,6 +172,7 @@ func (a *App) startProjectDiagnostics() {
 		{a.tsLSP, func(path string) bool { return languages.TypeScriptLanguage(path) != "" }},
 		{a.cmakeLSP, func(path string) bool { return languages.CMakeLanguage(path) != "" }},
 		{a.clangLSP, func(path string) bool { return languages.ClangLanguage(path) != "" }},
+		{a.csharpLSP, languages.IsCSharp},
 	}
 	for i := range a.customLSPSpecs {
 		lanes = append(lanes, lane{a.customLSPs[i], a.customCovers[i]})

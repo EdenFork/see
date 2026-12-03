@@ -6810,6 +6810,16 @@ func (msgs Messages) MsgInstallClangdAndMakeItAvailableOnPATH() string {
 	return Catalog.Format(msgs.locale, "msgInstallClangdAndMakeItAvailableOnPATH", nil)
 }
 
+// MsgInstallCSharpLS says "Install csharp-ls with “dotnet tool install --global csharp-ls”, then retry."
+// in the language the app shows.
+func MsgInstallCSharpLS() string { return In(i18n.Locale()).MsgInstallCSharpLS() }
+
+// MsgInstallCSharpLS says "Install csharp-ls with “dotnet tool install --global csharp-ls”, then retry."
+// in the language of msgs.
+func (msgs Messages) MsgInstallCSharpLS() string {
+	return Catalog.Format(msgs.locale, "msgInstallCSharpLS", nil)
+}
+
 // MsgInstallTheTypeScriptLanguageServerInSettingsThen says "Install the TypeScript language server in Settings, then retry."
 // in the language the app shows.
 func MsgInstallTheTypeScriptLanguageServerInSettingsThen() string {

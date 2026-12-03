@@ -53,7 +53,7 @@ var settingsPanes = []settingsPane{
 	{"editor", "Editor", icLines, ui.RGB(0x0a, 0x84, 0xff), 0, "font size line numbers relative soft wrap minimap page guide column 页面参考线"},
 	{"terminal", "Terminal", icPrompt, ui.RGB(0x2c, 0x2c, 0x2e), 0, "shell font size copy on select panel external ghostty rex seedmux"},
 	{"notifications", "Notifications", icPrompt, ui.RGB(0xff, 0x95, 0x00), 1, "notify waiting done failed sound dock badge bounce"},
-	{"intelligence", "Code Intelligence", icSparkle, ui.RGB(0xaf, 0x52, 0xde), 1, "gopls tsrs typescript javascript language server go to definition hover trusted folders trust"},
+	{"intelligence", "Code Intelligence", icSparkle, ui.RGB(0xaf, 0x52, 0xde), 1, "gopls tsrs typescript javascript c# csharp-ls dotnet language server go to definition hover trusted folders trust"},
 	{"beta", "Beta Features", icSparkle, ui.RGB(0xff, 0x2d, 0x92), 2, "beta experimental unfinished vibrancy material glass sidebar multi-root workspace folders terminal panel 测试 实验 边栏 毛玻璃 材质 多根 工作区 文件夹 终端 面板"},
 	{"advanced", "Advanced", icGear, ui.RGB(0x8e, 0x8e, 0x93), 2, "config reset data folder"},
 	{"search", "Search", icSearch, ui.RGB(0xff, 0x95, 0x00), 1, "ripgrep rg find open quickly files"},
@@ -1116,6 +1116,15 @@ func (a *App) intelligencePane(c *ui.Context) {
 		a.toolRow(c.Key("clangd"), toolRow{id: "clangd", language: "C / C++ / Objective-C", server: "clangd", path: clangPath, findErr: clangErr, state: a.clangState, serverErr: a.clangErr, retry: a.retryClangd, hint: "https://clangd.llvm.org/installation"})
 		ui.Box(c).Height(1).FillWidth().Background(theme.Of(c).Separator)
 		a.toolRow(c.Key("cmake"), toolRow{id: "cmake", language: "CMake", server: "cmake-language-server", path: cmakePath, findErr: cmakeErr, state: a.cmakeState, serverErr: a.cmakeErr, retry: a.retryCMake, hint: "pip install cmake-language-server"})
+		if a.root == "" || a.csharpLSP != nil {
+			ui.Box(c).Height(1).FillWidth().Background(theme.Of(c).Separator)
+			path, err := languages.FindCSharpLS(a.root)
+			row := toolRow{id: "csharp-ls", language: "C#", server: "csharp-ls", path: path, findErr: err, retry: a.retryCSharp, hint: "dotnet tool install --global csharp-ls"}
+			if a.csharpLSP != nil {
+				row.state, row.serverErr = a.csharpLSP.Status()
+			}
+			a.toolRow(c.Key(row.id), row)
+		}
 		for i, spec := range a.customLSPSpecs {
 			ui.Box(c).Height(1).FillWidth().Background(theme.Of(c).Separator)
 			st := struct {

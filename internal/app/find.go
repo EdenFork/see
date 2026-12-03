@@ -762,6 +762,9 @@ func (a *App) searchSymbols(query string) {
 	q.symbolCancel, q.symbolLoading = cancel, true
 	gen, ranked, request := a.gen, q.ranked, q.gen
 	servers := []*langserver.Server{a.lsp, a.tsLSP, a.clangLSP, a.cmakeLSP}
+	if m := a.serverFor(".cs"); m != nil {
+		servers = append(servers, m)
+	}
 	go func() {
 		defer cancel()
 		select {

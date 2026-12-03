@@ -38,15 +38,15 @@ func ConfiguredLanguage(spec config.LSPConfig) func(path string) string {
 	exts := configuredExtensions(spec)
 	return func(path string) string {
 		i, ok := exts[strings.ToLower(filepath.Ext(path))]
-		if !ok {
-			return ""
-		}
 		// The extension selects which of the configured languages to
 		// report: [".ts", ".js"] with ["typescript", "javascript"] names
 		// each file's own. Fewer languages than extensions all get the
 		// first, as ["rust"] alone describes every [".rs"] file.
-		if len(spec.Languages) > 0 {
+		if ok && len(spec.Languages) > 0 {
 			return spec.Languages[min(i, len(spec.Languages)-1)]
+		}
+		if IsCSharp(path) && (ok || slices.Contains(spec.Languages, "csharp")) {
+			return "csharp"
 		}
 		return ""
 	}
@@ -74,6 +74,9 @@ func ConfiguredCovers(spec config.LSPConfig) func(path string) bool {
 // fileLanguage is what the built-in servers call path's language, so a
 // server configured by language matches the same files.
 func fileLanguage(path string) string {
+	if IsCSharp(path) {
+		return "csharp"
+	}
 	if strings.EqualFold(filepath.Ext(path), ".go") {
 		return "go"
 	}

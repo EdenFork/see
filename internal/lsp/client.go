@@ -1085,6 +1085,7 @@ func (c *Client) Kill() {
 // defaults — which for gopls means no inlay hints at all. Adding an
 // entry moves only that server.
 var serverConfigurations = map[string]any{
+	"csharp-ls": map[string]any{}, // csharp-ls expects an object for its settings section.
 	"gopls": map[string]any{
 		// The hint kinds a reader asks about; the rest stay gopls's
 		// default, off.
