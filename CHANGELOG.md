@@ -2,6 +2,11 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.3.15.eden
+
+- C# 文件支持跨文件跳转到定义、查找引用、悬停帮助、成员补全和类型错误诊断。打开包含 `.csproj` 或解决方案的文件夹并信任后，即可在 `.cs` 文件中使用这些功能。
+- 在「设置 → 代码智能」可查看 C# 语言服务器状态和安装命令。默认服务器为 `csharp-ls`，可通过 `dotnet tool install --global csharp-ls` 安装。已有的 C# 服务器配置优先。
+
 ## 0.3.14.eden
 
 - 在「设置 → Beta 功能」中开启「多根工作区」后，可以打开 VS Code 的 `.code-workspace` 文件。导航器会在每个根目录内应用逐行正则隐藏规则和工作区排除设置。
