@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"see/internal/langserver"
 	"see/internal/lsp"
@@ -120,8 +121,10 @@ func csharpRuntimeEnv(root string) []string {
 func NewCSharpServer(root string, folders []lsp.WorkspaceFolder, onState func(langserver.State, error), onDiagnostics langserver.DiagnosticsHandler, logf func(string, ...any)) *langserver.Server {
 	return langserver.New(langserver.Options{
 		Name: "csharp-ls", Root: root, Folders: folders,
-		Language: func(string) string { return "csharp" },
-		OnState:  onState, OnDiagnostics: onDiagnostics, Logf: logf,
+		// csharp-ls accepts requests while MSBuild is still loading the solution.
+		RequestTimeout: 2 * time.Minute,
+		Language:       func(string) string { return "csharp" },
+		OnState:        onState, OnDiagnostics: onDiagnostics, Logf: logf,
 		Start: func(ctx context.Context, root string, folders []lsp.WorkspaceFolder, onExit func(error)) (langserver.Client, error) {
 			if err := shellpath.Wait(ctx); err != nil {
 				return nil, err

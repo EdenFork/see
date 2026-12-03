@@ -231,7 +231,12 @@ func (h *harness) treeHas(p string) bool {
 // settle runs queued results until cond holds, then draws a frame.
 func (h *harness) settle(cond func() bool) {
 	h.t.Helper()
-	guard := time.After(time.Minute) // turns a hang into a failure; never tuned
+	h.settleWithin(time.Minute, cond)
+}
+
+func (h *harness) settleWithin(limit time.Duration, cond func() bool) {
+	h.t.Helper()
+	guard := time.After(limit)
 	for !cond() {
 		select {
 		case fn := <-h.q:

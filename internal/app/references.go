@@ -11,7 +11,6 @@ import (
 	"see/locales"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -245,7 +244,7 @@ func (a *App) findUsagesPinned() {
 	rl.symbol = symbolAt(line, pos.Col)
 	rl.loading, rl.err = true, nil
 	a.term.open, a.term.view, a.term.focus = true, panelReferences, nil
-	ctx, cancel := context.WithTimeout(a.wsCtx, 20*time.Second)
+	ctx, cancel := m.RequestContext(a.wsCtx)
 	a.navCancel = cancel
 	a.finding = true
 	a.findingLabel = "Finding references…"

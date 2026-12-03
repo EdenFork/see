@@ -53,6 +53,8 @@ type Options struct {
 	Folders  []lsp.WorkspaceFolder
 	Start    Starter
 	Language func(path string) string // the language ID of a document; nil is "go"
+	// Navigation and diagnostics may have to wait for the workspace to load.
+	RequestTimeout time.Duration
 
 	// OnState is called, from any goroutine, as the state changes.
 	OnState       func(State, error)
@@ -137,6 +139,15 @@ func New(o Options) *Server {
 	s := &Server{o: o, docs: map[string]*document{}, out: newOutbox(), stopped: make(chan struct{})}
 	go s.out.loop()
 	return s
+}
+
+// RequestContext bounds a request that needs the server's workspace model.
+func (s *Server) RequestContext(parent context.Context) (context.Context, context.CancelFunc) {
+	timeout := s.o.RequestTimeout
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	return context.WithTimeout(parent, timeout)
 }
 
 // SetApplyEdit is the ApplyEdit option named at run time, for a
@@ -528,7 +539,7 @@ func (s *Server) pull(c Client, docURI string, snap editor.Snapshot) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := s.RequestContext(context.Background())
 		defer cancel()
 		ds, full, err := dc.Diagnostics(ctx, docURI)
 		if err != nil {

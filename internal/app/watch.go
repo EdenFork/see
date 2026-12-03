@@ -232,6 +232,13 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 		if name := filepath.Base(p); name == "go.mod" || name == "go.work" {
 			server = a.lsp
 		}
+		// Unity regenerates the compilation graph separately from its C# sources.
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".csproj", ".sln", ".slnx":
+			if cs := a.serverFor(".cs"); cs != nil && cs != server {
+				changes[cs] = append(changes[cs], lsp.FileChange{URI: uriOf(p), Type: kind})
+			}
+		}
 		if server != nil {
 			changes[server] = append(changes[server], lsp.FileChange{URI: uriOf(p), Type: kind})
 		}

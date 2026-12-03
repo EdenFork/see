@@ -1958,7 +1958,7 @@ func (a *App) goToLocation(g *group, d *doc, offset int, kind string) {
 	from := nav.Entry{Path: d.path, Line: pos.Line, ByteColumn: pos.Col}
 	line := snap.Line(pos.Line)
 	seq, gen := a.navSeq, a.gen
-	ctx, cancel := context.WithTimeout(a.wsCtx, 20*time.Second)
+	ctx, cancel := m.RequestContext(a.wsCtx)
 	a.navCancel = cancel
 	a.finding = true
 	a.findingLabel = "Finding definition…"
@@ -2404,7 +2404,7 @@ func (a *App) findUsagesAt(callers bool, anchor ui.Point, validAnchor bool) {
 	snap := d.buf.Snapshot()
 	pos := st.CursorPos()
 	from := nav.Entry{Path: d.path, Line: pos.Line, ByteColumn: pos.Col}
-	ctx, cancel := context.WithTimeout(a.wsCtx, 20*time.Second)
+	ctx, cancel := m.RequestContext(a.wsCtx)
 	a.navCancel = cancel
 	a.finding = true
 	a.findingLabel = "Finding references…"
