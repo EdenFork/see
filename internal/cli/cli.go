@@ -9,14 +9,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"see/internal/proc"
+	"see/internal/workspace"
 )
 
 // OpenArg is the argument the app process is started with to open a path,
 // which tells it apart from a command line invocation.
 const OpenArg = "--see-cli-open"
+
+// openGotoArg forwards the validated project and location flags to the app.
+const openGotoArg = "--see-cli-goto"
 
 // OpenDiffArg starts the app process showing the diff of the two paths
 // after it.
@@ -39,21 +44,42 @@ func StdinPath() (string, error) {
 	return filepath.Join(dir, "See", "stdin"), nil
 }
 
+const projectUsage = "see --project <absolute folder> --goto <absolute file>:<line>:<column>"
+
 const usage = `Usage: see [file-or-folder]
+       ` + projectUsage + `  (1-based line and UTF-16 column)
        see --diff <a> <b>     show the diff of two files or directories
        see -                  read the standard input into an untitled document
        see --new-window <p>   open in a window of its own, even if it is open`
 
 var errHelp = fmt.Errorf("help")
 
-// Request is what an invocation asks for: a diff of two paths, the
-// standard input as an untitled document, or a path to open, and
-// whether it opens in a window of its own.
+// Request describes a path, a location in a project, a diff, or piped input.
 type Request struct {
 	Diff      [2]string // the two paths compared; [0] == "" when none
 	Stdin     bool
 	NewWindow bool
 	Path      string // the path to open, or the file stdin is kept in
+	Project   string // the workspace for a --goto request
+	Line      int    // 1-based for --goto, zero for a plain path
+	Column    int    // 1-based UTF-16 code units for --goto
+}
+
+// The last two colons delimit the location, leaving drive letters and colons
+// in file names intact.
+func parseLocation(s string) (path string, line, column int, err error) {
+	colSep := strings.LastIndexByte(s, ':')
+	if colSep >= 0 {
+		lineSep := strings.LastIndexByte(s[:colSep], ':')
+		if lineSep >= 0 && filepath.IsAbs(s[:lineSep]) {
+			line, lineErr := strconv.Atoi(s[lineSep+1 : colSep])
+			column, colErr := strconv.Atoi(s[colSep+1:])
+			if lineErr == nil && colErr == nil && line > 0 && column > 0 {
+				return s[:lineSep], line, column, nil
+			}
+		}
+	}
+	return "", 0, 0, fmt.Errorf("usage: %s (line and column must be positive integers)", projectUsage)
 }
 
 // parse reads the arguments as the shell command does. "-" alone names
@@ -72,6 +98,9 @@ func parse(args []string) (Request, error) {
 		}
 		switch {
 		case arg == "--":
+			if req.Project != "" || req.Line != 0 {
+				return req, fmt.Errorf("usage: %s", projectUsage)
+			}
 			p, ok := take()
 			if !ok {
 				return req, nil
@@ -82,6 +111,22 @@ func parse(args []string) (Request, error) {
 			req.Path = p
 		case arg == "--help" || arg == "-h":
 			return req, errHelp
+		case arg == "--project":
+			p, ok := take()
+			if !ok || !filepath.IsAbs(p) || req.Project != "" {
+				return req, fmt.Errorf("usage: %s", projectUsage)
+			}
+			req.Project = p
+		case arg == "--goto":
+			location, ok := take()
+			if !ok || req.Path != "" {
+				return req, fmt.Errorf("usage: %s", projectUsage)
+			}
+			var err error
+			req.Path, req.Line, req.Column, err = parseLocation(location)
+			if err != nil {
+				return req, err
+			}
 		case arg == "--diff":
 			a, oka := take()
 			b, okb := take()
@@ -106,6 +151,8 @@ func parse(args []string) (Request, error) {
 		req.Path, req.Stdin = "", true
 	}
 	switch {
+	case (req.Line > 0) != (req.Project != ""):
+		return req, fmt.Errorf("usage: %s", projectUsage)
 	case req.Diff[0] != "" && (req.Path != "" || req.Stdin):
 		return req, fmt.Errorf("usage: see --diff <file-or-dir> <file-or-dir>")
 	case req.Stdin && req.Path != "":
@@ -118,14 +165,10 @@ func parse(args []string) (Request, error) {
 // app and returns; see the usage errors when the arguments name nothing
 // See can open.
 func Run(args []string, stderr io.Writer) error {
-	req, err := parse(args)
-	if err == errHelp {
-		_, err := fmt.Fprintln(stderr, usage)
-		return err
-	}
-	if err != nil {
-		return err
-	}
+	return run(args, stderr, startApp)
+}
+
+func startApp(argv ...string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -134,14 +177,39 @@ func Run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	start := func(argv ...string) error {
-		cmd := proc.Command(exe, argv...)
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("cannot start See: %w", err)
-		}
-		return cmd.Process.Release()
+	cmd := proc.Command(exe, argv...)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("cannot start See: %w", err)
+	}
+	return cmd.Process.Release()
+}
+
+func run(args []string, stderr io.Writer, start func(...string) error) error {
+	req, err := parse(args)
+	if err == errHelp {
+		_, err := fmt.Fprintln(stderr, usage)
+		return err
+	}
+	if err != nil {
+		return err
 	}
 	switch {
+	case req.Project != "":
+		root, err := os.Stat(req.Project)
+		if err != nil {
+			return err
+		}
+		if !root.IsDir() {
+			return fmt.Errorf("cannot open project %s: expected a folder", req.Project)
+		}
+		file, err := os.Stat(req.Path)
+		if err != nil {
+			return err
+		}
+		if !file.Mode().IsRegular() {
+			return fmt.Errorf("cannot go to %s: expected a regular file", req.Path)
+		}
+		return start(append([]string{openGotoArg}, args...)...)
 	case req.Diff[0] != "":
 		// Each side must exist as a file or a folder, so a typo fails
 		// here rather than in a window that opens anyway.
@@ -235,7 +303,7 @@ func Invocation(arg0 string, args []string) ([]string, bool) {
 		switch args[0] {
 		case RunArg:
 			return args[1:], true
-		case OpenArg, OpenDiffArg, OpenStdinArg:
+		case OpenArg, OpenDiffArg, OpenStdinArg, openGotoArg:
 			return nil, false
 		}
 	}
@@ -298,14 +366,19 @@ func resolve(path, wd string) (string, bool) {
 	return abs, true
 }
 
-// OpenRequest reads what the app process is asked to do by the arguments
-// the command line started it with: the diff OpenDiffArg names, the
-// standard input OpenStdinArg kept in a file, or the path OpenArg names.
-// Flags the invocation knew follow the argument and fill the Request.
+// OpenRequest decodes the arguments handed to the app process on startup
+// or by a second instance. Project uses the same disk spelling as a workspace.
 func OpenRequest(args []string, wd string) (Request, bool) {
 	var req Request
 	var rest []string
 	switch {
+	case len(args) > 1 && args[0] == openGotoArg:
+		req, err := parse(args[1:])
+		if err != nil || req.Project == "" {
+			return req, false
+		}
+		req.Project = workspace.DiskSpelling(req.Project)
+		return req, true
 	case len(args) > 1 && args[0] == OpenDiffArg:
 		rest = args[1:]
 		var diff []string

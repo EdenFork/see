@@ -55,6 +55,14 @@ In **Settings → General → Shell Command**, click **Install**, or open the co
 
 Use `see` or `see .` for the current folder, `see /path/to/project` to open a folder, or `see /path/to/file` to open a file in its parent folder. When See is already running, `see` hands the path to it rather than starting another copy: a folder that is open comes forward, a file opens in the window whose folder holds it, and anything else opens in a window of its own. To remove the command, click **Uninstall** in Settings or choose **Shell Command: Uninstall 'see' Command from PATH**; it removes only launchers for the running executable.
 
+### Unity 脚本编辑器（Unity 2022.3）
+
+1. 安装 .NET 11 SDK，运行 `dotnet tool install --global csharp-ls --version 0.29.0`。在 See 的「设置 → 代码智能」里可以核对 C# 语言服务器的路径。
+2. 在 Unity 的 Package Manager 选择 **Add package from disk…**，打开本仓库的 [Unity 集成包](integrations/unity/package.json)。在 **Preferences → External Tools → External Script Editor** 选择从当前源码构建的 See。
+3. 双击脚本，或双击 Console 中带源位置的错误。See 会在工程窗口打开对应文件、定位到行列。首次使用代码导航时，在 See 中信任该工程。Unity 重新生成解决方案和 C# 项目文件后，运行中的语言服务器会收到更新。
+
+其他工具也可以调用 `see --project "/path/to/Unity Project" --goto "/path/to/Unity Project/Assets/Player.cs:12:5"`。行号和列号从 1 开始，列按 UTF-16 代码单元计算。
+
 ## Features
 
 - **Read** — open several folders in separate windows, keep files in tabs, and arrange editors side by side or one below another.

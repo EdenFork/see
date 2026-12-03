@@ -1,0 +1,7 @@
+{
+  "name": "See.Unity.Editor",
+  "rootNamespace": "See.Unity.Editor",
+  "references": ["Unity.VSCode.Editor"],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": false
+}

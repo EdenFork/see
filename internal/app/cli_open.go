@@ -10,16 +10,25 @@ import (
 	"see/internal/cli"
 	"see/internal/config"
 	"see/internal/git"
+	"see/internal/lsp"
 	"see/internal/workspace"
 	"see/locales"
 
 	"github.com/egoist/mygo/ui/editor"
 )
 
-// openRequest opens what a `see` invocation asked of the app: the diff
-// of two paths, the standard input as an untitled document, or a path.
+// openRequest applies a shell request in its chosen window. A project
+// already open there keeps its editor buffers, including unsaved changes.
 func (a *App) openRequest(req cli.Request) {
 	switch {
+	case req.Project != "":
+		if a.workspaceID != req.Project {
+			a.openWorkspace(req.Project)
+		}
+		if a.workspaceID == req.Project {
+			pos := lsp.Position{Line: req.Line - 1, Character: req.Column - 1}
+			a.openFileAt(req.Path, goTo{lsp: &pos, enc: lsp.UTF16})
+		}
 	case req.Diff[0] != "":
 		a.showCliDiff(req.Diff[0], req.Diff[1])
 	case req.Stdin:
@@ -29,17 +38,27 @@ func (a *App) openRequest(req cli.Request) {
 	}
 }
 
-// revealRequest brings forward what a `see` invocation asked while the
-// app runs, in the window it belongs to.
-func (a *App) revealRequest(req cli.Request) {
-	switch {
-	case req.Diff[0] != "":
-		a.showCliDiff(req.Diff[0], req.Diff[1])
-	case req.Stdin:
-		a.openStdin(req.Path)
-	default:
-		a.revealCLIPath(req.Path)
+// windowForRequest chooses a window for a project jump, diff, or piped input.
+// A jump belongs to its explicit workspace even if the file is open elsewhere.
+func windowForRequest(projects []*projectWindow, req cli.Request) *projectWindow {
+	if req.NewWindow {
+		return nil
 	}
+	primary := projects[0]
+	if req.Project != "" {
+		for _, p := range projects {
+			if p.app.workspaceID == req.Project && (p.win == nil || !p.win.IsDestroyed()) {
+				return p
+			}
+		}
+		if len(primary.app.docs) != 0 || primary.app.hasTabs() {
+			return nil
+		}
+	}
+	if primary.app.root == "" {
+		return primary
+	}
+	return nil
 }
 
 // openStdin reads what the invocation piped in into an untitled

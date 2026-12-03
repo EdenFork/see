@@ -82,8 +82,7 @@ func Main() {
 		mergeAvailable bool
 		mergeKnown     bool
 		createProject  func(string)
-		openProject    func(string) *projectWindow
-		forceNewWindow bool // openProject skips reusing a window for its folder
+		openProject    func(path string, newWindow bool) *projectWindow
 		revealOpenFile func(*App, string) bool
 		openFromSystem func(string)
 		pendingOpen    []string
@@ -214,11 +213,11 @@ func Main() {
 		win.OnFocus(func() { activate(primary); a.clearNotifyIncoming() })
 		win.OnMove(refreshMenuAfterWindowMove)
 		welcome.OnFocus(func() { activate(primary); a.clearNotifyIncoming() })
-		createProject = func(path string) { openProject(path) }
-		openProject = func(path string) *projectWindow {
+		createProject = func(path string) { openProject(path, false) }
+		openProject = func(path string, newWindow bool) *projectWindow {
 			a.showWelcome = false
 			wins.sync(nil)
-			if path != "" && !forceNewWindow {
+			if path != "" && !newWindow {
 				if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(path), ".code-workspace") {
 					if identity, err := filepath.Abs(path); err == nil {
 						for _, p := range projects {
@@ -350,7 +349,7 @@ func Main() {
 					wins.sync(nil)
 					win.Focus()
 				} else {
-					openProject(path)
+					createProject(path)
 				}
 				return
 			}
@@ -361,7 +360,7 @@ func Main() {
 					win.Focus()
 					return
 				}
-				openProject(path)
+				createProject(path)
 				return
 			}
 			// A file, in the first window: folderless while it has no
@@ -453,14 +452,12 @@ func Main() {
 			}
 			win.Update(func() {
 				switch {
-				case req.Diff[0] != "", req.Stdin:
-					// A diff and a document of piped input are the window's
-					// own, as a plain path is while it has no folder.
-					p := primary
-					if req.NewWindow || a.root != "" {
-						p = openProject("")
+				case req.Project != "", req.Diff[0] != "", req.Stdin:
+					p := windowForRequest(projects, req)
+					if p == nil {
+						p = openProject(req.Project, true)
 					}
-					p.app.revealRequest(req)
+					p.app.openRequest(req)
 					wins.sync(nil)
 					p.win.Show()
 					p.win.Focus()
@@ -469,9 +466,7 @@ func Main() {
 				}
 				path := req.Path
 				if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(path), ".code-workspace") {
-					forceNewWindow = req.NewWindow
-					p := openProject(path)
-					forceNewWindow = false
+					p := openProject(path, req.NewWindow)
 					wins.sync(nil)
 					p.win.Show()
 					p.win.Focus()
@@ -492,9 +487,7 @@ func Main() {
 					return
 				}
 				dir, file := cli.Split(path)
-				forceNewWindow = req.NewWindow
-				p := openProject(dir)
-				forceNewWindow = false
+				p := openProject(dir, req.NewWindow)
 				if file != "" {
 					p.app.revealCLIPath(file)
 					p.win.Update(func() {})
@@ -575,14 +568,8 @@ func Main() {
 		defer wins.sync(nil)
 		req, fromCLI := cli.OpenRequest(os.Args[1:], "")
 		switch {
-		case fromCLI && req.Diff[0] != "", fromCLI && req.Stdin:
-			// A diff and a document of piped input open in the primary
-			// window, which a launch has no folder in yet.
-			a.openRequest(req)
 		case fromCLI:
-			// The primary window is the first; it takes the path as its
-			// own — only an invocation while the app runs needs another.
-			a.openCLIPath(req.Path)
+			a.openRequest(req)
 		case cfg.LastWorkspace != "" && cfg.ReopenLast:
 			if _, err := os.Stat(cfg.LastWorkspace); err != nil {
 				a.welcomeNote = "The last folder, " + cfg.LastWorkspace + ", is no longer there."

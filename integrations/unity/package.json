@@ -1,0 +1,10 @@
+{
+  "name": "io.github.edenfork.see",
+  "displayName": "See Editor",
+  "version": "0.1.0",
+  "unity": "2022.3",
+  "description": "Open Unity scripts and Console locations in See and synchronize the Unity C# solution.",
+  "dependencies": {
+    "com.unity.ide.vscode": "1.2.5"
+  }
+}

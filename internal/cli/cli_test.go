@@ -163,6 +163,87 @@ func TestParseFlags(t *testing.T) {
 	}
 }
 
+func TestProjectGotoThroughShellLaunchers(t *testing.T) {
+	root := t.TempDir()
+	name := "文件 with spaces.cs"
+	if runtime.GOOS != "windows" {
+		name = "part:42:" + name
+	}
+	file := filepath.Join(root, name)
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--project", root, "--goto", file + ":12:34", "--new-window"}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"see", args}, {"See", append([]string{RunArg}, args...)},
+	} {
+		argv, ok := Invocation(tc.name, tc.args)
+		if !ok {
+			t.Fatalf("%s did not select CLI mode", tc.name)
+		}
+		var handoff []string
+		err := run(argv, &bytes.Buffer{}, func(args ...string) error {
+			handoff = args
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if _, command := Invocation("see", handoff); command {
+			t.Fatalf("handoff would start a second launcher: %q", handoff)
+		}
+		want := Request{Project: root, Path: file, Line: 12, Column: 34, NewWindow: true}
+		if got, ok := OpenRequest(handoff, t.TempDir()); !ok || got != want {
+			t.Fatalf("%s handoff = %+v, %v; want %+v", tc.name, got, ok, want)
+		}
+	}
+}
+
+func TestProjectGotoRejectsInvalidArguments(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "script.cs")
+	for _, args := range [][]string{
+		{"--project"}, {"--goto"}, {"--project", root}, {"--goto", file + ":1:1"},
+		{"--project", "relative", "--goto", file + ":1:1"},
+		{"--project", root, "--goto", "relative:1:1"},
+		{"--project", root, "--goto", file}, {"--project", root, "--goto", file + ":1"},
+		{"--project", root, "--goto", file + ":0:1"}, {"--project", root, "--goto", file + ":1:-2"},
+		{"--project", root, "--goto", file + ":1:no"}, {"--project", root, "--goto", file + ":999999999999999999999:1"},
+		{"--project", root, "--goto", file + ":1:1", "extra"},
+		{"--project", root, "--goto", file + ":1:1", "--stdin"},
+		{"--diff", "a", "b", "--project", root, "--goto", file + ":1:1"},
+		{"--project", root, "--project", root, "--goto", file + ":1:1"},
+		{"--project", root, "--goto", file + ":1:1", "--goto", file + ":2:2"},
+	} {
+		if _, err := parse(args); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}
+
+func TestProjectGotoChecksPathsBeforeStartingApp(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "script.cs")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "missing")
+	for _, tc := range []struct{ project, target string }{
+		{file, file}, {missing, file}, {root, missing}, {root, root},
+	} {
+		err := run([]string{"--project", tc.project, "--goto", tc.target + ":1:1"}, &bytes.Buffer{}, func(...string) error {
+			t.Fatal("started app for an invalid project or file")
+			return nil
+		})
+		if err == nil {
+			t.Fatalf("accepted project %q, file %q", tc.project, tc.target)
+		}
+	}
+}
+
 func TestOpenRequestReadsTheHandoff(t *testing.T) {
 	wd := t.TempDir()
 	rel := func(parts ...string) string { return filepath.Join(append([]string{wd}, parts...)...) }
