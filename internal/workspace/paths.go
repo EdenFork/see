@@ -39,12 +39,19 @@ import (
 // atomic saves of other tools publish, and the replacement is not the
 // document the user edited.
 
-// ProjectDirectory maps an Xcode project bundle to the directory containing
-// its sources. Other paths keep their ordinary file or folder semantics.
+// ProjectDirectory maps an Xcode project or workspace bundle to the directory
+// containing its sources. Other paths keep their ordinary file or folder
+// semantics.
 func ProjectDirectory(path string) string {
-	if strings.EqualFold(filepath.Ext(filepath.Clean(path)), ".xcodeproj") {
-		if info, err := os.Stat(filepath.Join(path, "project.pbxproj")); err == nil && info.Mode().IsRegular() {
-			return filepath.Dir(filepath.Clean(path))
+	clean := filepath.Clean(path)
+	switch strings.ToLower(filepath.Ext(clean)) {
+	case ".xcodeproj":
+		if info, err := os.Stat(filepath.Join(clean, "project.pbxproj")); err == nil && info.Mode().IsRegular() {
+			return filepath.Dir(clean)
+		}
+	case ".xcworkspace":
+		if info, err := os.Stat(filepath.Join(clean, "contents.xcworkspacedata")); err == nil && info.Mode().IsRegular() {
+			return ProjectDirectory(filepath.Dir(clean))
 		}
 	}
 	return path

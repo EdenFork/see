@@ -1172,6 +1172,9 @@ func (a *App) intelligencePane(c *ui.Context) {
 // customLanguageLabel names the files a configured server covers, for its
 // Settings row: its extensions, or its languages, or the command's name.
 func customLanguageLabel(spec config.LSPConfig) string {
+	if len(spec.Extensions) == 0 && len(spec.Languages) == 1 && strings.EqualFold(spec.Languages[0], "swift") {
+		return "Swift"
+	}
 	if len(spec.Extensions) > 0 {
 		return strings.Join(spec.Extensions, " ")
 	}

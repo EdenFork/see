@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"see/internal/config"
 	"see/internal/langserver"
+	"see/internal/lsp"
 )
 
 func TestSwiftProjectOpeningAndTrust(t *testing.T) {
@@ -50,6 +54,88 @@ func TestSwiftProjectOpeningAndTrust(t *testing.T) {
 		h := newHarnessWithConfig(t, dir, &config.Config{LSP: []config.LSPConfig{spec}})
 		if s := h.a.serverFor("Main.swift"); s == nil || s.Name() != "override" || len(h.a.customLSPs) != 1 {
 			t.Fatalf("Swift override ignored: %+v", spec)
+		}
+	}
+}
+
+func TestSwiftBuildConfigChangeRestartsSourceKitLSP(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"Demo.xcodeproj/project.pbxproj": "",
+		"Sources/Main.swift":             "import AppKitSupport\n",
+	})
+	h := newHarness(t, root)
+	idx := h.a.swiftServerIndex()
+	if idx < 0 {
+		t.Fatal("expected built-in sourcekit-lsp")
+	}
+	h.a.customLSPs[idx].Stop()
+	fakeSwift := langserver.New(langserver.Options{
+		Name: "sourcekit-lsp", Root: root,
+		Start: func(context.Context, string, []lsp.WorkspaceFolder, func(error)) (langserver.Client, error) {
+			return h.fc, nil
+		},
+	})
+	h.a.customLSPs[idx] = fakeSwift
+	h.a.cfg.Trust(root)
+	d := h.open("Sources/Main.swift")
+	h.settle(func() bool {
+		st, _ := fakeSwift.Status()
+		return st == langserver.Ready && d.buf != nil
+	})
+	d.diagnostics = []editor.Diagnostic{{Message: "No such module 'AppKitSupport'"}}
+	if err := os.WriteFile(filepath.Join(root, "buildServer.json"), []byte(`{"name":"bsp"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.a.applyEventsAt(root, []mygo.FileEvent{{Op: mygo.FileCreate, Path: "buildServer.json"}})
+	if h.a.customLSPs[idx] == fakeSwift {
+		t.Fatal("expected buildServer.json creation to restart SourceKit-LSP")
+	}
+	if len(d.diagnostics) != 0 {
+		t.Fatalf("expected stale diagnostics cleared on restart, got %+v", d.diagnostics)
+	}
+	h.a.customLSPs[idx].Stop()
+}
+
+func TestRealXcodeProjectOutOfTreeCompDB(t *testing.T) {
+	if os.Getenv("SEE_TEST_SWIFT") == "" {
+		t.Skip("set SEE_TEST_SWIFT to exercise the installed Swift and Xcode toolchains")
+	}
+	if _, err := exec.LookPath("xcodegen"); err != nil {
+		t.Skip("xcodegen not installed")
+	}
+	root := writeTree(t, map[string]string{
+		"App/project.yml":            "name: Demo\ntargets:\n  Demo:\n    type: tool\n    platform: macOS\n    sources: [Sources]\n    settings:\n      SWIFT_ACTIVE_COMPILATION_CONDITIONS: FROM_XCODE\n",
+		"App/Sources/main.swift":     "print(greeting())\n",
+		"App/Sources/Greeting.swift": "#if FROM_XCODE\nfunc greeting() -> String { \"hello\" }\n#endif\n",
+	})
+	dir := filepath.Join(root, "App")
+	run := func(name string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+	}
+	run("xcodegen", "generate")
+	derivedData := filepath.Join(dir, "build", "DerivedData")
+	run("xcodebuild", "-project", "Demo.xcodeproj", "-scheme", "Demo", "-derivedDataPath", derivedData,
+		"COMPILER_INDEX_STORE_ENABLE=YES", "build")
+	t.Run("bundle", func(t *testing.T) {
+		checkSwiftDefinition(t, filepath.Join(dir, "Demo.xcodeproj"), "Sources/main.swift")
+	})
+	t.Run("repository", func(t *testing.T) {
+		checkSwiftDefinition(t, root, "App/Sources/main.swift")
+	})
+	// Ensure See wrote no buildServer.json or compile_commands.json into the project.
+	for _, forbidden := range []string{
+		filepath.Join(root, "buildServer.json"),
+		filepath.Join(dir, "buildServer.json"),
+		filepath.Join(root, "compile_commands.json"),
+		filepath.Join(dir, "compile_commands.json"),
+	} {
+		if _, err := os.Stat(forbidden); err == nil {
+			t.Fatalf("unexpected file written into workspace: %s", forbidden)
 		}
 	}
 }

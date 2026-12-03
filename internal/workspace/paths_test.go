@@ -247,3 +247,33 @@ func TestCaseVariantSameFileProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectDirectory(t *testing.T) {
+	root := t.TempDir()
+	proj := filepath.Join(root, "Demo.xcodeproj")
+	embeddedWS := filepath.Join(proj, "project.xcworkspace")
+	ws := filepath.Join(root, "Demo.xcworkspace")
+	for _, p := range []string{
+		filepath.Join(proj, "project.pbxproj"),
+		filepath.Join(embeddedWS, "contents.xcworkspacedata"),
+		filepath.Join(ws, "contents.xcworkspacedata"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ in, want string }{
+		{proj, root},
+		{ws, root},
+		{embeddedWS, root},
+		{filepath.Join(root, "Empty.xcodeproj"), filepath.Join(root, "Empty.xcodeproj")},
+		{filepath.Join(root, "Empty.xcworkspace"), filepath.Join(root, "Empty.xcworkspace")},
+	} {
+		if got := ProjectDirectory(tc.in); got != tc.want {
+			t.Errorf("ProjectDirectory(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

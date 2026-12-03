@@ -13,6 +13,7 @@ import (
 
 	"see/internal/git"
 	"see/internal/langserver"
+	"see/internal/languages"
 	"see/internal/lsp"
 	"see/internal/workspace"
 )
@@ -227,6 +228,7 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 	}
 	dirs := map[string]bool{}
 	changes := map[*langserver.Server][]lsp.FileChange{}
+	restartSwift := false
 	notify := func(p string, kind lsp.FileChangeType) {
 		server := a.serverFor(p)
 		if name := filepath.Base(p); name == "go.mod" || name == "go.work" {
@@ -237,6 +239,15 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 		case ".csproj", ".sln", ".slnx":
 			if cs := a.serverFor(".cs"); cs != nil && cs != server {
 				changes[cs] = append(changes[cs], lsp.FileChange{URI: uriOf(p), Type: kind})
+			}
+		}
+		if languages.IsSwiftBuildConfig(p) {
+			if kind != lsp.FileDeleted {
+				restartSwift = true
+			}
+		} else if strings.EqualFold(filepath.Base(p), "Package.resolved") {
+			if sw := a.serverFor("file.swift"); sw != nil && sw != server {
+				changes[sw] = append(changes[sw], lsp.FileChange{URI: uriOf(p), Type: kind})
 			}
 		}
 		if server != nil {
@@ -308,6 +319,9 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 	}
 	for server, serverChanges := range changes {
 		server.WatchedFiles(serverChanges)
+	}
+	if restartSwift && a.swiftServerActive() {
+		a.restartSwiftLSP()
 	}
 	for dir := range dirs {
 		a.refreshDir(dir)

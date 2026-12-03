@@ -40,7 +40,7 @@ func Ignored(name string) bool {
 
 // IgnoredNames lists the folders Ignored names.
 func IgnoredNames() []string {
-	return []string{".git", ".hg", ".svn", "node_modules", "dist", "build", ".idea", ".vscode-test", "__pycache__", ".cache"}
+	return []string{".git", ".hg", ".svn", "node_modules", "dist", "build", ".build", ".swiftpm", ".idea", ".vscode-test", "__pycache__", ".cache"}
 }
 
 // IgnoredRel reports whether a slash-separated path relative to the

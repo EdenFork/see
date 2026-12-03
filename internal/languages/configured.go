@@ -132,7 +132,16 @@ func StartConfigured(spec config.LSPConfig, logf func(string, ...any)) langserve
 		if err != nil {
 			return nil, err
 		}
-		return lsp.Start(ctx, p, spec.Command[1:], lsp.Options{
+		args := slices.Clone(spec.Command[1:])
+		if spec.Name == "sourcekit-lsp" && !slices.Contains(args, "--compilation-db-search-path") {
+			for _, searchPath := range PrepareSourceKitCompilationDB(root) {
+				args = append(args, "--compilation-db-search-path", searchPath)
+				if logf != nil {
+					logf("using Xcode compilation database at %s", searchPath)
+				}
+			}
+		}
+		return lsp.Start(ctx, p, args, lsp.Options{
 			RootPath:              root,
 			RootURI:               uri.FromPath(root),
 			WorkspaceFolders:      folders,

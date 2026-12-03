@@ -19,6 +19,14 @@
           ]
         },
         {
+          "CFBundleTypeName": "Xcode Workspace",
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "com.apple.dt.document.workspace"
+          ]
+        },
+        {
           "CFBundleTypeName": "Folder",
           "CFBundleTypeRole": "Viewer",
           "LSHandlerRank": "Alternate",
