@@ -2,6 +2,13 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.3.16.eden
+
+- Swift 文件支持通过 SourceKit-LSP 跳转到定义。打开并信任 SwiftPM 项目，等待索引完成后即可按 F12 跨文件跳转。
+- 可以直接用 See 打开 `.xcodeproj`，也可以从上层仓库浏览工程源码。要启用 Xcode 工程的跨文件跳转，请用 `xcode-build-server` 配置对应的 scheme，并在 Xcode 中构建该 scheme 一次。
+- 打开 BFUFramework 这类仓库的根目录时，See 会识别一级子目录中的主 C# 解决方案，可以直接从仓库根目录跳转到定义。Unity 重新生成项目文件后，C# 导航和诊断也会恢复。
+- Unity 2022.3 可通过 See 编辑器集成包打开脚本。在 Unity 中双击脚本或 Console 报错，See 会打开对应项目，并在有行列信息时定位到代码位置。
+
 ## 0.3.15.eden
 
 - C# 文件支持跨文件跳转到定义、查找引用、悬停帮助、成员补全和类型错误诊断。打开包含 `.csproj` 或解决方案的文件夹并信任后，即可在 `.cs` 文件中使用这些功能。
