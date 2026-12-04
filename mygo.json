@@ -1,7 +1,7 @@
 {
   "name": "See",
   "identifier": "io.github.wibus-wee.see",
-  "version": "0.3.17.eden",
+  "version": "0.3.18.eden",
   "out": "build",
   "updates": {
     "publicKey": "COMtETdePidUZxjv1+oMeJG63qftu3yUgkBrpI+l7zU=",

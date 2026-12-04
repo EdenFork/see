@@ -2,20 +2,13 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
-## Unreleased
+## 0.3.18.eden
 
-### Added
-
-- Review GitHub pull requests in See: navigate changed files, read conversations next to the code, and draft and submit reviews. — by [@wibus-wee](https://github.com/wibus-wee) in [#201](https://github.com/wibus-wee/see/pull/201), [#202](https://github.com/wibus-wee/see/pull/202), and [#205](https://github.com/wibus-wee/see/pull/205)
-- Opt in to time tracking for coding and code review from Settings → WakaTime. — by [@wibus-wee](https://github.com/wibus-wee) in [#208](https://github.com/wibus-wee/see/pull/208)
-
-### Changed
-
-- Browse Settings by category in the sidebar, with separate panes for Code Intelligence and Beta Features. — by [@wibus-wee](https://github.com/wibus-wee) in [#208](https://github.com/wibus-wee/see/pull/208)
-
-### Fixed
-
-- Apply mouse-wheel and trackpad scroll settings and the option to dim unfocused panes in the tabbed terminal. — by [@wibus-wee](https://github.com/wibus-wee) in [#206](https://github.com/wibus-wee/see/pull/206)
+- 合并上游 `wibus-wee/see` 最新更新（至 `e3e34d8`）：支持在 See 内直接审阅 GitHub Pull Request（浏览变更文件、按文件锚定查看与回复内联讨论、草拟并提交 Review）。
+- 新增可选的 WakaTime 时间追踪（在「设置 → WakaTime」配置），设置侧边栏改为按分类分组展示。
+- Jumpbar 支持当前文件可搜索符号选择器；Outline 支持折叠符号并按类型分组 Go 方法；窄窗口下工具栏控件自适应布局。
+- 整合上游内置 SourceKit-LSP 支持与 EdenFork 的 Xcode DerivedData 外置 `compile_commands.json` 自动提取及 `buildServer.json` 变更热重启。
+- 改进界面与终端体验：Toast 改为毛玻璃药丸样式，Agent CLI 支持粘贴剪贴板图片与文件，标签页终端应用滚轮/触控板滚动和失焦面板变暗偏好，Tasks 面板恢复锤子图标。
 
 ## 0.3.17.eden
 
