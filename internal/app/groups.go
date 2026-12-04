@@ -44,12 +44,17 @@ type group struct {
 	relatedBounds   ui.Rect
 	relatedOpen     bool
 	counterpartMenu *counterpartMenu
-	// jumpFiles and jumpSymbols open the jump bar's file and symbol menus.
-	jumpFiles, jumpSymbols bool
-	jumpFilesDirect        bool
-	closing                bool // its tabs are going away with the group
-	pointerAnchor          ui.Point
-	pointerInEditor        bool
+	// jumpFiles opens the file menu; jumpSymbols opens the symbol picker.
+	jumpFiles, jumpSymbols  bool
+	jumpSymbolFilter        string
+	jumpSymbolSelection     int
+	jumpSymbolList          ui.ListState
+	jumpSymbolListQuery     string
+	jumpSymbolListSelection int
+	jumpFilesDirect         bool
+	closing                 bool // its tabs are going away with the group
+	pointerAnchor           ui.Point
+	pointerInEditor         bool
 	// changeBars are the Git change bars the editor shows, in the window,
 	// and changeBarPress is whether a press on one is being taken.
 	changeBars     []changeBar
@@ -471,6 +476,7 @@ func (a *App) reopenClosedTab() {
 	}
 	if g.has(key) {
 		a.activateIn(g, key)
+		a.recordActiveTab(g)
 		return
 	}
 	if e.markdown {
@@ -480,7 +486,7 @@ func (a *App) reopenClosedTab() {
 		}
 		return
 	}
-	a.openIn(g, e.path, goTo{pos: e.pos})
+	a.recordSourceOpen(a.openIn(g, e.path, goTo{pos: e.pos}))
 	if e.scrollY > 0 {
 		if st := g.eds[e.path]; st != nil {
 			st.SetScrollY(e.scrollY)
@@ -619,6 +625,14 @@ func (a *App) closeTab(g *group, path string) {
 		return
 	}
 	if isDiffTab(path) {
+		if d := g.diffs[path]; d != nil && d.review != nil {
+			if d.review.mutating {
+				return
+			}
+			if d.review.cancel != nil {
+				d.review.cancel()
+			}
+		}
 		delete(g.diffs, path)
 	}
 	if d := a.docs[docPath]; d != nil && d.buf != nil && d.buf.Modified() {
@@ -921,7 +935,7 @@ func (a *App) splitActive(s side) {
 			clone := &gitDiffTab{name: v.name, revision: &r}
 			ng.diffs = map[string]*gitDiffTab{path: clone}
 			a.loadRevision(clone, "")
-		} else if v != nil && v.search != nil {
+		} else if v != nil && (v.search != nil || v.review != nil) {
 			ng.diffs = map[string]*gitDiffTab{path: v}
 			delete(g.diffs, path)
 			g.order = slices.DeleteFunc(g.order, func(p string) bool { return p == path })

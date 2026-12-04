@@ -64,18 +64,17 @@ func TestSwiftBuildConfigChangeRestartsSourceKitLSP(t *testing.T) {
 		"Sources/Main.swift":             "import AppKitSupport\n",
 	})
 	h := newHarness(t, root)
-	idx := h.a.swiftServerIndex()
-	if idx < 0 {
+	if h.a.swiftLSP == nil {
 		t.Fatal("expected built-in sourcekit-lsp")
 	}
-	h.a.customLSPs[idx].Stop()
+	h.a.swiftLSP.Stop()
 	fakeSwift := langserver.New(langserver.Options{
 		Name: "sourcekit-lsp", Root: root,
 		Start: func(context.Context, string, []lsp.WorkspaceFolder, func(error)) (langserver.Client, error) {
 			return h.fc, nil
 		},
 	})
-	h.a.customLSPs[idx] = fakeSwift
+	h.a.swiftLSP = fakeSwift
 	h.a.cfg.Trust(root)
 	d := h.open("Sources/Main.swift")
 	h.settle(func() bool {
@@ -87,13 +86,13 @@ func TestSwiftBuildConfigChangeRestartsSourceKitLSP(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.a.applyEventsAt(root, []mygo.FileEvent{{Op: mygo.FileCreate, Path: "buildServer.json"}})
-	if h.a.customLSPs[idx] == fakeSwift {
+	if h.a.swiftLSP == fakeSwift {
 		t.Fatal("expected buildServer.json creation to restart SourceKit-LSP")
 	}
 	if len(d.diagnostics) != 0 {
 		t.Fatalf("expected stale diagnostics cleared on restart, got %+v", d.diagnostics)
 	}
-	h.a.customLSPs[idx].Stop()
+	h.a.swiftLSP.Stop()
 }
 
 func TestRealXcodeProjectOutOfTreeCompDB(t *testing.T) {

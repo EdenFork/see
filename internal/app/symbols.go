@@ -33,6 +33,8 @@ func symbolName(icon *ui.SVG) string {
 		return "clock.arrow.circlepath"
 	case icSearch:
 		return "magnifyingglass"
+	case icEllipsis:
+		return "ellipsis"
 	case icSidebar:
 		return "sidebar.left"
 	case icSplitH:
@@ -71,6 +73,8 @@ func symbolName(icon *ui.SVG) string {
 		return "gearshape"
 	case icLines:
 		return "text.alignleft"
+	case icFlask:
+		return "flask"
 	case icSparkle:
 		return "sparkles"
 	case icCommand:

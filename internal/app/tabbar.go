@@ -217,7 +217,7 @@ func (a *App) tabBar(c *ui.Context, g *group) {
 
 func (a *App) diffJumpBar(c *ui.Context, g *group) {
 	v := g.diffs[g.active]
-	if v == nil {
+	if v == nil || v.review != nil {
 		return
 	}
 	ui.Row(c).FillWidth().Height(26).Padding(0, 6).Gap(5).AlignItems(ui.Center).Background(colors(c).Editor).
@@ -493,7 +493,8 @@ func (a *App) jumpBar(c *ui.Context, g *group) {
 	tab := g.active
 	p := tabPath(tab)
 	if p == "" {
-		g.jumpFiles, g.jumpSymbols, g.jumpFilesDirect = false, false, false
+		g.jumpFiles, g.jumpFilesDirect = false, false
+		a.closeJumpSymbolPicker(g, false)
 		return
 	}
 	if g == a.focus {
@@ -687,7 +688,7 @@ func (a *App) jumpBar(c *ui.Context, g *group) {
 			if showSymbols {
 				a.jumpCurrentSymbol(c, g, layout.currentWidth, layout.currentCapped)
 			} else {
-				g.jumpSymbols = false
+				a.closeJumpSymbolPicker(g, false)
 			}
 			if showClose {
 				name := filepath.Base(p)

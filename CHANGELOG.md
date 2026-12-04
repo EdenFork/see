@@ -2,6 +2,21 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## Unreleased
+
+### Added
+
+- Review GitHub pull requests in See: navigate changed files, read conversations next to the code, and draft and submit reviews. — by [@wibus-wee](https://github.com/wibus-wee) in [#201](https://github.com/wibus-wee/see/pull/201), [#202](https://github.com/wibus-wee/see/pull/202), and [#205](https://github.com/wibus-wee/see/pull/205)
+- Opt in to time tracking for coding and code review from Settings → WakaTime. — by [@wibus-wee](https://github.com/wibus-wee) in [#208](https://github.com/wibus-wee/see/pull/208)
+
+### Changed
+
+- Browse Settings by category in the sidebar, with separate panes for Code Intelligence and Beta Features. — by [@wibus-wee](https://github.com/wibus-wee) in [#208](https://github.com/wibus-wee/see/pull/208)
+
+### Fixed
+
+- Apply mouse-wheel and trackpad scroll settings and the option to dim unfocused panes in the tabbed terminal. — by [@wibus-wee](https://github.com/wibus-wee) in [#206](https://github.com/wibus-wee/see/pull/206)
+
 ## 0.3.17.eden
 
 - 打开已构建过的 Xcode 工程（`.xcodeproj` 或 `.xcworkspace`）时，See 会自动从 Xcode 的 `DerivedData` 构建日志（支持项目内 `build/DerivedData` 与 Xcode 默认 `DerivedData`）提取编译参数与索引路径，在 See 自身缓存目录生成外置 `compile_commands.json` 并传给 `sourcekit-lsp`。无需在项目中生成 `buildServer.json`，也无需安装 `xcode-build-server`，即可解析 SPM 依赖与跨模块跳转定义；工程已有 `buildServer.json` 或 `.bsp/*.json` 时继续优先复用。
@@ -27,6 +42,24 @@ User-facing changes are grouped by release. Earlier releases are documented on t
 - 在工具栏或按 `Cmd+Shift+L` 打开 Git 日志。修复合并历史中的重复轨道，工作区改动支持在目录树与平铺列表之间切换。
 - 终端默认沿用原面板，可在「设置 → Beta 功能」中开启带标签页和分屏的「新终端面板」。修复终端内 Esc 和行首、行尾编辑快捷键的传递。
 - 十六进制视图支持分段读取、搜索和复制大文件。保存时会检测磁盘上的并发改动，避免覆盖其他程序刚写入的内容。
+
+## 0.3.15
+
+### Added
+
+- Open Git Log from the toolbar or with Cmd+Shift+L.
+
+### Changed
+
+- Render toasts as glass pills with a circular close button, fading in and out.
+- Show errors as self-dismissing toasts that stay longer when they carry a recovery action such as Retry or Review, instead of a persistent banner.
+
+### Fixed
+
+- Deliver Escape, Home, End, and the macOS editing chords (Cmd+←/→, Cmd+Delete, Shift selection) to the program running in the terminal.
+- Paste clipboard images and copied files into agent CLIs: an image pasted alone attaches as the image rather than a stale path, and copied files paste as quoted paths.
+- Keep one lane per hash in the Git history graph.
+- Show the hammer icon on the Tasks panel tab.
 
 ## 0.3.14
 

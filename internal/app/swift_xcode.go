@@ -5,7 +5,7 @@ import (
 	"see/internal/languages"
 )
 
-func (a *App) swiftServerIndex() int {
+func (a *App) customSwiftServerIndex() int {
 	for i := range a.customLSPSpecs {
 		if a.customCovers[i] != nil && a.customCovers[i]("file.swift") {
 			return i
@@ -15,11 +15,7 @@ func (a *App) swiftServerIndex() int {
 }
 
 func (a *App) swiftServerActive() bool {
-	idx := a.swiftServerIndex()
-	if idx < 0 {
-		return false
-	}
-	m := a.customLSPs[idx]
+	m := a.serverFor("file.swift")
 	if m == nil {
 		return false
 	}
@@ -31,15 +27,14 @@ func (a *App) swiftServerActive() bool {
 // diagnostics, and starts a fresh server so SourceKit-LSP picks up updated
 // build configuration.
 func (a *App) restartSwiftLSP() {
-	idx := a.swiftServerIndex()
-	if idx < 0 || a.root == "" {
+	if a.root == "" {
 		return
 	}
-	if old := a.customLSPs[idx]; old != nil {
-		old.Stop()
-	}
-	a.invalidateHover()
-	if covers := a.customCovers[idx]; covers != nil {
+	clearDiagnostics := func(covers func(string) bool) {
+		a.invalidateHover()
+		if covers == nil {
+			return
+		}
 		for _, d := range a.docs {
 			if !covers(d.path) {
 				continue
@@ -52,27 +47,52 @@ func (a *App) restartSwiftLSP() {
 			}
 		}
 	}
-	spec := a.customLSPSpecs[idx]
 	gen, epoch := a.gen, a.serverEpoch
-	name := spec.Name
 	folders := lspWorkspaceFolders(a.workspaceFolders)
-	a.customStates[idx] = struct {
-		state langserver.State
-		err   error
-	}{}
+	if idx := a.customSwiftServerIndex(); idx >= 0 {
+		if old := a.customLSPs[idx]; old != nil {
+			old.Stop()
+		}
+		clearDiagnostics(a.customCovers[idx])
+		spec := a.customLSPSpecs[idx]
+		name := spec.Name
+		a.customStates[idx] = struct {
+			state langserver.State
+			err   error
+		}{}
+		var m *langserver.Server
+		m = languages.NewConfiguredServer(spec, a.root, folders, func(s langserver.State, err error) {
+			a.post.Post(func() {
+				if a.gen == gen && a.serverEpoch == epoch && a.customLSPs[idx] == m {
+					a.customStates[idx] = struct {
+						state langserver.State
+						err   error
+					}{s, err}
+					a.serverStateLog(name, s, err)
+				}
+			})
+		}, a.diagnosticsHandler(gen), a.serverLog(name))
+		a.customLSPs[idx] = m
+		a.wireApplyEdit(m)
+		a.openServerDocuments(m)
+		return
+	}
+	if a.swiftLSP == nil {
+		return
+	}
+	a.swiftLSP.Stop()
+	clearDiagnostics(func(path string) bool { return languages.SwiftLanguage(path) != "" })
+	a.swiftState, a.swiftErr = langserver.Off, nil
 	var m *langserver.Server
-	m = languages.NewConfiguredServer(spec, a.root, folders, func(s langserver.State, err error) {
+	m = languages.NewSwiftServer(a.root, folders, func(s langserver.State, err error) {
 		a.post.Post(func() {
-			if a.gen == gen && a.serverEpoch == epoch && a.customLSPs[idx] == m {
-				a.customStates[idx] = struct {
-					state langserver.State
-					err   error
-				}{s, err}
-				a.serverStateLog(name, s, err)
+			if a.gen == gen && a.serverEpoch == epoch && a.swiftLSP == m {
+				a.swiftState, a.swiftErr = s, err
+				a.serverStateLog("sourcekit-lsp", s, err)
 			}
 		})
-	}, a.diagnosticsHandler(gen), a.serverLog(name))
-	a.customLSPs[idx] = m
+	}, a.diagnosticsHandler(gen), a.serverLog("sourcekit-lsp"))
+	a.swiftLSP = m
 	a.wireApplyEdit(m)
 	a.openServerDocuments(m)
 }

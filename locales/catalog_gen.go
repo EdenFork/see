@@ -34,6 +34,646 @@ type Messages struct{ locale string }
 // source language.
 func In(locale string) Messages { return Messages{locale} }
 
+// SettingsApplication says "Application"
+// in the language the app shows.
+func SettingsApplication() string { return In(i18n.Locale()).SettingsApplication() }
+
+// SettingsApplication says "Application"
+// in the language of msgs.
+func (msgs Messages) SettingsApplication() string {
+	return Catalog.Format(msgs.locale, "settingsApplication", nil)
+}
+
+// SettingsWorkspace says "Workspace"
+// in the language the app shows.
+func SettingsWorkspace() string { return In(i18n.Locale()).SettingsWorkspace() }
+
+// SettingsWorkspace says "Workspace"
+// in the language of msgs.
+func (msgs Messages) SettingsWorkspace() string {
+	return Catalog.Format(msgs.locale, "settingsWorkspace", nil)
+}
+
+// SettingsIntegrations says "Integrations"
+// in the language the app shows.
+func SettingsIntegrations() string { return In(i18n.Locale()).SettingsIntegrations() }
+
+// SettingsIntegrations says "Integrations"
+// in the language of msgs.
+func (msgs Messages) SettingsIntegrations() string {
+	return Catalog.Format(msgs.locale, "settingsIntegrations", nil)
+}
+
+// SettingsMaintenance says "Maintenance"
+// in the language the app shows.
+func SettingsMaintenance() string { return In(i18n.Locale()).SettingsMaintenance() }
+
+// SettingsMaintenance says "Maintenance"
+// in the language of msgs.
+func (msgs Messages) SettingsMaintenance() string {
+	return Catalog.Format(msgs.locale, "settingsMaintenance", nil)
+}
+
+// WakaTimeRetry says "Tracking failed. Check the API key and network connection, then save to retry."
+// in the language the app shows.
+func WakaTimeRetry() string { return In(i18n.Locale()).WakaTimeRetry() }
+
+// WakaTimeRetry says "Tracking failed. Check the API key and network connection, then save to retry."
+// in the language of msgs.
+func (msgs Messages) WakaTimeRetry() string {
+	return Catalog.Format(msgs.locale, "wakaTimeRetry", nil)
+}
+
+// WakaTimeKey says "WakaTime API key"
+// in the language the app shows.
+func WakaTimeKey() string { return In(i18n.Locale()).WakaTimeKey() }
+
+// WakaTimeKey says "WakaTime API key"
+// in the language of msgs.
+func (msgs Messages) WakaTimeKey() string {
+	return Catalog.Format(msgs.locale, "wakaTimeKey", nil)
+}
+
+// WakaTimeDisabled says "Disabled"
+// in the language the app shows.
+func WakaTimeDisabled() string { return In(i18n.Locale()).WakaTimeDisabled() }
+
+// WakaTimeDisabled says "Disabled"
+// in the language of msgs.
+func (msgs Messages) WakaTimeDisabled() string {
+	return Catalog.Format(msgs.locale, "wakaTimeDisabled", nil)
+}
+
+// WakaTimeNotDownloaded says "Disabled · CLI not downloaded"
+// in the language the app shows.
+func WakaTimeNotDownloaded() string { return In(i18n.Locale()).WakaTimeNotDownloaded() }
+
+// WakaTimeNotDownloaded says "Disabled · CLI not downloaded"
+// in the language of msgs.
+func (msgs Messages) WakaTimeNotDownloaded() string {
+	return Catalog.Format(msgs.locale, "wakaTimeNotDownloaded", nil)
+}
+
+// WakaTimeEnabled says "Enabled"
+// in the language the app shows.
+func WakaTimeEnabled() string { return In(i18n.Locale()).WakaTimeEnabled() }
+
+// WakaTimeEnabled says "Enabled"
+// in the language of msgs.
+func (msgs Messages) WakaTimeEnabled() string {
+	return Catalog.Format(msgs.locale, "wakaTimeEnabled", nil)
+}
+
+// WakaTimeEnabledHint says "Activity is reported only in trusted workspaces. Clear the key and save to stop."
+// in the language the app shows.
+func WakaTimeEnabledHint() string { return In(i18n.Locale()).WakaTimeEnabledHint() }
+
+// WakaTimeEnabledHint says "Activity is reported only in trusted workspaces. Clear the key and save to stop."
+// in the language of msgs.
+func (msgs Messages) WakaTimeEnabledHint() string {
+	return Catalog.Format(msgs.locale, "wakaTimeEnabledHint", nil)
+}
+
+// WakaTimeHint says "Save an API key to start tracking file activity in trusted workspaces. See downloads the CLI if needed."
+// in the language the app shows.
+func WakaTimeHint() string { return In(i18n.Locale()).WakaTimeHint() }
+
+// WakaTimeHint says "Save an API key to start tracking file activity in trusted workspaces. See downloads the CLI if needed."
+// in the language of msgs.
+func (msgs Messages) WakaTimeHint() string {
+	return Catalog.Format(msgs.locale, "wakaTimeHint", nil)
+}
+
+// WakaTimeSaveFailed says "Could not save the API key. Check your configuration directory permissions."
+// in the language the app shows.
+func WakaTimeSaveFailed() string { return In(i18n.Locale()).WakaTimeSaveFailed() }
+
+// WakaTimeSaveFailed says "Could not save the API key. Check your configuration directory permissions."
+// in the language of msgs.
+func (msgs Messages) WakaTimeSaveFailed() string {
+	return Catalog.Format(msgs.locale, "wakaTimeSaveFailed", nil)
+}
+
+// PrDiffReplies says "Replies"
+// in the language the app shows.
+func PrDiffReplies() string { return In(i18n.Locale()).PrDiffReplies() }
+
+// PrDiffReplies says "Replies"
+// in the language of msgs.
+func (msgs Messages) PrDiffReplies() string {
+	return Catalog.Format(msgs.locale, "prDiffReplies", nil)
+}
+
+// PrDiffFinishDraft says "Save or cancel your draft before selecting another line."
+// in the language the app shows.
+func PrDiffFinishDraft() string { return In(i18n.Locale()).PrDiffFinishDraft() }
+
+// PrDiffFinishDraft says "Save or cancel your draft before selecting another line."
+// in the language of msgs.
+func (msgs Messages) PrDiffFinishDraft() string {
+	return Catalog.Format(msgs.locale, "prDiffFinishDraft", nil)
+}
+
+// PrDiffEmpty says "No changes in this range"
+// in the language the app shows.
+func PrDiffEmpty() string { return In(i18n.Locale()).PrDiffEmpty() }
+
+// PrDiffEmpty says "No changes in this range"
+// in the language of msgs.
+func (msgs Messages) PrDiffEmpty() string {
+	return Catalog.Format(msgs.locale, "prDiffEmpty", nil)
+}
+
+// PrDiffPrevious says "Previous files"
+// in the language the app shows.
+func PrDiffPrevious() string { return In(i18n.Locale()).PrDiffPrevious() }
+
+// PrDiffPrevious says "Previous files"
+// in the language of msgs.
+func (msgs Messages) PrDiffPrevious() string {
+	return Catalog.Format(msgs.locale, "prDiffPrevious", nil)
+}
+
+// PrDiffNext says "Next files"
+// in the language the app shows.
+func PrDiffNext() string { return In(i18n.Locale()).PrDiffNext() }
+
+// PrDiffNext says "Next files"
+// in the language of msgs.
+func (msgs Messages) PrDiffNext() string {
+	return Catalog.Format(msgs.locale, "prDiffNext", nil)
+}
+
+// PrDiffFold says "Expand or collapse file"
+// in the language the app shows.
+func PrDiffFold() string { return In(i18n.Locale()).PrDiffFold() }
+
+// PrDiffFold says "Expand or collapse file"
+// in the language of msgs.
+func (msgs Messages) PrDiffFold() string {
+	return Catalog.Format(msgs.locale, "prDiffFold", nil)
+}
+
+// PrDiffNoText says "No textual changes"
+// in the language the app shows.
+func PrDiffNoText() string { return In(i18n.Locale()).PrDiffNoText() }
+
+// PrDiffNoText says "No textual changes"
+// in the language of msgs.
+func (msgs Messages) PrDiffNoText() string {
+	return Catalog.Format(msgs.locale, "prDiffNoText", nil)
+}
+
+// PrDiffBinary says "Binary file changed"
+// in the language the app shows.
+func PrDiffBinary() string { return In(i18n.Locale()).PrDiffBinary() }
+
+// PrDiffBinary says "Binary file changed"
+// in the language of msgs.
+func (msgs Messages) PrDiffBinary() string {
+	return Catalog.Format(msgs.locale, "prDiffBinary", nil)
+}
+
+// PrUnresolved says "Open discussions"
+// in the language the app shows.
+func PrUnresolved() string { return In(i18n.Locale()).PrUnresolved() }
+
+// PrUnresolved says "Open discussions"
+// in the language of msgs.
+func (msgs Messages) PrUnresolved() string {
+	return Catalog.Format(msgs.locale, "prUnresolved", nil)
+}
+
+// PrSourceUnavailable says "Cannot open this line: check out the reviewed head and use an unmodified text file with no unsaved edits."
+// in the language the app shows.
+func PrSourceUnavailable() string { return In(i18n.Locale()).PrSourceUnavailable() }
+
+// PrSourceUnavailable says "Cannot open this line: check out the reviewed head and use an unmodified text file with no unsaved edits."
+// in the language of msgs.
+func (msgs Messages) PrSourceUnavailable() string {
+	return Catalog.Format(msgs.locale, "prSourceUnavailable", nil)
+}
+
+// PrWorking says "Contacting GitHub…"
+// in the language the app shows.
+func PrWorking() string { return In(i18n.Locale()).PrWorking() }
+
+// PrWorking says "Contacting GitHub…"
+// in the language of msgs.
+func (msgs Messages) PrWorking() string {
+	return Catalog.Format(msgs.locale, "prWorking", nil)
+}
+
+// PrNumber says "PR number"
+// in the language the app shows.
+func PrNumber() string { return In(i18n.Locale()).PrNumber() }
+
+// PrNumber says "PR number"
+// in the language of msgs.
+func (msgs Messages) PrNumber() string {
+	return Catalog.Format(msgs.locale, "prNumber", nil)
+}
+
+// PrOpen says "Open pull request"
+// in the language the app shows.
+func PrOpen() string { return In(i18n.Locale()).PrOpen() }
+
+// PrOpen says "Open pull request"
+// in the language of msgs.
+func (msgs Messages) PrOpen() string {
+	return Catalog.Format(msgs.locale, "prOpen", nil)
+}
+
+// PrFinish says "Submit review…"
+// in the language the app shows.
+func PrFinish() string { return In(i18n.Locale()).PrFinish() }
+
+// PrFinish says "Submit review…"
+// in the language of msgs.
+func (msgs Messages) PrFinish() string {
+	return Catalog.Format(msgs.locale, "prFinish", nil)
+}
+
+// PrChangedFiles says "Changed files"
+// in the language the app shows.
+func PrChangedFiles() string { return In(i18n.Locale()).PrChangedFiles() }
+
+// PrChangedFiles says "Changed files"
+// in the language of msgs.
+func (msgs Messages) PrChangedFiles() string {
+	return Catalog.Format(msgs.locale, "prChangedFiles", nil)
+}
+
+// PrScope says "Review scope"
+// in the language the app shows.
+func PrScope() string { return In(i18n.Locale()).PrScope() }
+
+// PrScope says "Review scope"
+// in the language of msgs.
+func (msgs Messages) PrScope() string {
+	return Catalog.Format(msgs.locale, "prScope", nil)
+}
+
+// PrViewed says "Viewed files"
+// in the language the app shows.
+func PrViewed() string { return In(i18n.Locale()).PrViewed() }
+
+// PrViewed says "Viewed files"
+// in the language of msgs.
+func (msgs Messages) PrViewed() string {
+	return Catalog.Format(msgs.locale, "prViewed", nil)
+}
+
+// PrFull says "Full pull request"
+// in the language the app shows.
+func PrFull() string { return In(i18n.Locale()).PrFull() }
+
+// PrFull says "Full pull request"
+// in the language of msgs.
+func (msgs Messages) PrFull() string {
+	return Catalog.Format(msgs.locale, "prFull", nil)
+}
+
+// PrSince says "Since last review"
+// in the language the app shows.
+func PrSince() string { return In(i18n.Locale()).PrSince() }
+
+// PrSince says "Since last review"
+// in the language of msgs.
+func (msgs Messages) PrSince() string {
+	return Catalog.Format(msgs.locale, "prSince", nil)
+}
+
+// PrDrafts says "Local drafts"
+// in the language the app shows.
+func PrDrafts() string { return In(i18n.Locale()).PrDrafts() }
+
+// PrDrafts says "Local drafts"
+// in the language of msgs.
+func (msgs Messages) PrDrafts() string {
+	return Catalog.Format(msgs.locale, "prDrafts", nil)
+}
+
+// PrChoose says "Open another PR…"
+// in the language the app shows.
+func PrChoose() string { return In(i18n.Locale()).PrChoose() }
+
+// PrChoose says "Open another PR…"
+// in the language of msgs.
+func (msgs Messages) PrChoose() string {
+	return Catalog.Format(msgs.locale, "prChoose", nil)
+}
+
+// PrSource says "Open corresponding source"
+// in the language the app shows.
+func PrSource() string { return In(i18n.Locale()).PrSource() }
+
+// PrSource says "Open corresponding source"
+// in the language of msgs.
+func (msgs Messages) PrSource() string {
+	return Catalog.Format(msgs.locale, "prSource", nil)
+}
+
+// PrDraftHint says "Select a diff line to write a private draft."
+// in the language the app shows.
+func PrDraftHint() string { return In(i18n.Locale()).PrDraftHint() }
+
+// PrDraftHint says "Select a diff line to write a private draft."
+// in the language of msgs.
+func (msgs Messages) PrDraftHint() string {
+	return Catalog.Format(msgs.locale, "prDraftHint", nil)
+}
+
+// PrSaveDraft says "Save draft"
+// in the language the app shows.
+func PrSaveDraft() string { return In(i18n.Locale()).PrSaveDraft() }
+
+// PrSaveDraft says "Save draft"
+// in the language of msgs.
+func (msgs Messages) PrSaveDraft() string {
+	return Catalog.Format(msgs.locale, "prSaveDraft", nil)
+}
+
+// PrStale says "Previous head"
+// in the language the app shows.
+func PrStale() string { return In(i18n.Locale()).PrStale() }
+
+// PrStale says "Previous head"
+// in the language of msgs.
+func (msgs Messages) PrStale() string {
+	return Catalog.Format(msgs.locale, "prStale", nil)
+}
+
+// PrRemove says "Remove"
+// in the language the app shows.
+func PrRemove() string { return In(i18n.Locale()).PrRemove() }
+
+// PrRemove says "Remove"
+// in the language of msgs.
+func (msgs Messages) PrRemove() string {
+	return Catalog.Format(msgs.locale, "prRemove", nil)
+}
+
+// PrNoAnchor says "This line has no comment anchor in the full PR diff."
+// in the language the app shows.
+func PrNoAnchor() string { return In(i18n.Locale()).PrNoAnchor() }
+
+// PrNoAnchor says "This line has no comment anchor in the full PR diff."
+// in the language of msgs.
+func (msgs Messages) PrNoAnchor() string {
+	return Catalog.Format(msgs.locale, "prNoAnchor", nil)
+}
+
+// PrSendTo says "Review on GitHub"
+// in the language the app shows.
+func PrSendTo() string { return In(i18n.Locale()).PrSendTo() }
+
+// PrSendTo says "Review on GitHub"
+// in the language of msgs.
+func (msgs Messages) PrSendTo() string {
+	return Catalog.Format(msgs.locale, "prSendTo", nil)
+}
+
+// PrComment says "Comment"
+// in the language the app shows.
+func PrComment() string { return In(i18n.Locale()).PrComment() }
+
+// PrComment says "Comment"
+// in the language of msgs.
+func (msgs Messages) PrComment() string {
+	return Catalog.Format(msgs.locale, "prComment", nil)
+}
+
+// PrApprove says "Approve"
+// in the language the app shows.
+func PrApprove() string { return In(i18n.Locale()).PrApprove() }
+
+// PrApprove says "Approve"
+// in the language of msgs.
+func (msgs Messages) PrApprove() string {
+	return Catalog.Format(msgs.locale, "prApprove", nil)
+}
+
+// PrRequest says "Request changes"
+// in the language the app shows.
+func PrRequest() string { return In(i18n.Locale()).PrRequest() }
+
+// PrRequest says "Request changes"
+// in the language of msgs.
+func (msgs Messages) PrRequest() string {
+	return Catalog.Format(msgs.locale, "prRequest", nil)
+}
+
+// PrSummary says "Review summary"
+// in the language the app shows.
+func PrSummary() string { return In(i18n.Locale()).PrSummary() }
+
+// PrSummary says "Review summary"
+// in the language of msgs.
+func (msgs Messages) PrSummary() string {
+	return Catalog.Format(msgs.locale, "prSummary", nil)
+}
+
+// PrPublish says "Publish on GitHub"
+// in the language the app shows.
+func PrPublish() string { return In(i18n.Locale()).PrPublish() }
+
+// PrPublish says "Publish on GitHub"
+// in the language of msgs.
+func (msgs Messages) PrPublish() string {
+	return Catalog.Format(msgs.locale, "prPublish", nil)
+}
+
+// PrDiffViewed says "Viewed"
+// in the language the app shows.
+func PrDiffViewed() string { return In(i18n.Locale()).PrDiffViewed() }
+
+// PrDiffViewed says "Viewed"
+// in the language of msgs.
+func (msgs Messages) PrDiffViewed() string {
+	return Catalog.Format(msgs.locale, "prDiffViewed", nil)
+}
+
+// PrDiffDraft says "Draft"
+// in the language the app shows.
+func PrDiffDraft() string { return In(i18n.Locale()).PrDiffDraft() }
+
+// PrDiffDraft says "Draft"
+// in the language of msgs.
+func (msgs Messages) PrDiffDraft() string {
+	return Catalog.Format(msgs.locale, "prDiffDraft", nil)
+}
+
+// PrDiffMore says "Show 80 more lines"
+// in the language the app shows.
+func PrDiffMore() string { return In(i18n.Locale()).PrDiffMore() }
+
+// PrDiffMore says "Show 80 more lines"
+// in the language of msgs.
+func (msgs Messages) PrDiffMore() string {
+	return Catalog.Format(msgs.locale, "prDiffMore", nil)
+}
+
+// PrDiffOutside says "Outside displayed lines"
+// in the language the app shows.
+func PrDiffOutside() string { return In(i18n.Locale()).PrDiffOutside() }
+
+// PrDiffOutside says "Outside displayed lines"
+// in the language of msgs.
+func (msgs Messages) PrDiffOutside() string {
+	return Catalog.Format(msgs.locale, "prDiffOutside", nil)
+}
+
+// PrDiffThread says "Discussion"
+// in the language the app shows.
+func PrDiffThread() string { return In(i18n.Locale()).PrDiffThread() }
+
+// PrDiffThread says "Discussion"
+// in the language of msgs.
+func (msgs Messages) PrDiffThread() string {
+	return Catalog.Format(msgs.locale, "prDiffThread", nil)
+}
+
+// PrDiffOutdated says "Outdated"
+// in the language the app shows.
+func PrDiffOutdated() string { return In(i18n.Locale()).PrDiffOutdated() }
+
+// PrDiffOutdated says "Outdated"
+// in the language of msgs.
+func (msgs Messages) PrDiffOutdated() string {
+	return Catalog.Format(msgs.locale, "prDiffOutdated", nil)
+}
+
+// PrDiffResolved says "Resolved"
+// in the language the app shows.
+func PrDiffResolved() string { return In(i18n.Locale()).PrDiffResolved() }
+
+// PrDiffResolved says "Resolved"
+// in the language of msgs.
+func (msgs Messages) PrDiffResolved() string {
+	return Catalog.Format(msgs.locale, "prDiffResolved", nil)
+}
+
+// PrDiffResolve says "Resolve"
+// in the language the app shows.
+func PrDiffResolve() string { return In(i18n.Locale()).PrDiffResolve() }
+
+// PrDiffResolve says "Resolve"
+// in the language of msgs.
+func (msgs Messages) PrDiffResolve() string {
+	return Catalog.Format(msgs.locale, "prDiffResolve", nil)
+}
+
+// PrDiffReopen says "Reopen"
+// in the language the app shows.
+func PrDiffReopen() string { return In(i18n.Locale()).PrDiffReopen() }
+
+// PrDiffReopen says "Reopen"
+// in the language of msgs.
+func (msgs Messages) PrDiffReopen() string {
+	return Catalog.Format(msgs.locale, "prDiffReopen", nil)
+}
+
+// PrDiffConfirm says "Confirm"
+// in the language the app shows.
+func PrDiffConfirm() string { return In(i18n.Locale()).PrDiffConfirm() }
+
+// PrDiffConfirm says "Confirm"
+// in the language of msgs.
+func (msgs Messages) PrDiffConfirm() string {
+	return Catalog.Format(msgs.locale, "prDiffConfirm", nil)
+}
+
+// PrDiffCancel says "Cancel"
+// in the language the app shows.
+func PrDiffCancel() string { return In(i18n.Locale()).PrDiffCancel() }
+
+// PrDiffCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) PrDiffCancel() string {
+	return Catalog.Format(msgs.locale, "prDiffCancel", nil)
+}
+
+// PrTabTitle says "Pull request review"
+// in the language the app shows.
+func PrTabTitle() string { return In(i18n.Locale()).PrTabTitle() }
+
+// PrTabTitle says "Pull request review"
+// in the language of msgs.
+func (msgs Messages) PrTabTitle() string {
+	return Catalog.Format(msgs.locale, "prTabTitle", nil)
+}
+
+// PrPositiveNumber says "Enter a positive pull request number"
+// in the language the app shows.
+func PrPositiveNumber() string { return In(i18n.Locale()).PrPositiveNumber() }
+
+// PrPositiveNumber says "Enter a positive pull request number"
+// in the language of msgs.
+func (msgs Messages) PrPositiveNumber() string {
+	return Catalog.Format(msgs.locale, "prPositiveNumber", nil)
+}
+
+// PrLoading says "Loading pull request…"
+// in the language the app shows.
+func PrLoading() string { return In(i18n.Locale()).PrLoading() }
+
+// PrLoading says "Loading pull request…"
+// in the language of msgs.
+func (msgs Messages) PrLoading() string {
+	return Catalog.Format(msgs.locale, "prLoading", nil)
+}
+
+// PrDescribeChanges says "Describe the requested changes"
+// in the language the app shows.
+func PrDescribeChanges() string { return In(i18n.Locale()).PrDescribeChanges() }
+
+// PrDescribeChanges says "Describe the requested changes"
+// in the language of msgs.
+func (msgs Messages) PrDescribeChanges() string {
+	return Catalog.Format(msgs.locale, "prDescribeChanges", nil)
+}
+
+// PrMissingComment says "Add a comment or draft before submitting"
+// in the language the app shows.
+func PrMissingComment() string { return In(i18n.Locale()).PrMissingComment() }
+
+// PrMissingComment says "Add a comment or draft before submitting"
+// in the language of msgs.
+func (msgs Messages) PrMissingComment() string {
+	return Catalog.Format(msgs.locale, "prMissingComment", nil)
+}
+
+// PrStaleDraft says "Remove outdated drafts before submitting"
+// in the language the app shows.
+func PrStaleDraft() string { return In(i18n.Locale()).PrStaleDraft() }
+
+// PrStaleDraft says "Remove outdated drafts before submitting"
+// in the language of msgs.
+func (msgs Messages) PrStaleDraft() string {
+	return Catalog.Format(msgs.locale, "prStaleDraft", nil)
+}
+
+// PrSubmitted says "Review submitted"
+// in the language the app shows.
+func PrSubmitted() string { return In(i18n.Locale()).PrSubmitted() }
+
+// PrSubmitted says "Review submitted"
+// in the language of msgs.
+func (msgs Messages) PrSubmitted() string {
+	return Catalog.Format(msgs.locale, "prSubmitted", nil)
+}
+
+// CommandGitReviewPullRequest says "Git: Review Pull Request"
+// in the language the app shows.
+func CommandGitReviewPullRequest() string { return In(i18n.Locale()).CommandGitReviewPullRequest() }
+
+// CommandGitReviewPullRequest says "Git: Review Pull Request"
+// in the language of msgs.
+func (msgs Messages) CommandGitReviewPullRequest() string {
+	return Catalog.Format(msgs.locale, "commandGitReviewPullRequest", nil)
+}
+
 // RevisionTitle says "Code Review"
 // in the language the app shows.
 func RevisionTitle() string { return In(i18n.Locale()).RevisionTitle() }
@@ -6466,6 +7106,26 @@ func (msgs Messages) MsgPaste() string {
 	return Catalog.Format(msgs.locale, "msgPaste", nil)
 }
 
+// MsgImagePasted says "Pasted image"
+// in the language the app shows.
+func MsgImagePasted() string { return In(i18n.Locale()).MsgImagePasted() }
+
+// MsgImagePasted says "Pasted image"
+// in the language of msgs.
+func (msgs Messages) MsgImagePasted() string {
+	return Catalog.Format(msgs.locale, "msgImagePasted", nil)
+}
+
+// MsgImagePasteNotTaken says "The terminal did not read the pasted image"
+// in the language the app shows.
+func MsgImagePasteNotTaken() string { return In(i18n.Locale()).MsgImagePasteNotTaken() }
+
+// MsgImagePasteNotTaken says "The terminal did not read the pasted image"
+// in the language of msgs.
+func (msgs Messages) MsgImagePasteNotTaken() string {
+	return Catalog.Format(msgs.locale, "msgImagePasteNotTaken", nil)
+}
+
 // MsgCopyPaste says "Copy/Paste"
 // in the language the app shows.
 func MsgCopyPaste() string { return In(i18n.Locale()).MsgCopyPaste() }
@@ -6796,6 +7456,16 @@ func MsgInstallCmakeLanguageServerAndMakeItAvailable() string {
 // in the language of msgs.
 func (msgs Messages) MsgInstallCmakeLanguageServerAndMakeItAvailable() string {
 	return Catalog.Format(msgs.locale, "msgInstallCmakeLanguageServerAndMakeItAvailable", nil)
+}
+
+// MsgInstallSwiftToolchain says "Install the Swift toolchain and make sourcekit-lsp available on PATH, then retry."
+// in the language the app shows.
+func MsgInstallSwiftToolchain() string { return In(i18n.Locale()).MsgInstallSwiftToolchain() }
+
+// MsgInstallSwiftToolchain says "Install the Swift toolchain and make sourcekit-lsp available on PATH, then retry."
+// in the language of msgs.
+func (msgs Messages) MsgInstallSwiftToolchain() string {
+	return Catalog.Format(msgs.locale, "msgInstallSwiftToolchain", nil)
 }
 
 // MsgInstallClangdAndMakeItAvailableOnPATH says "Install clangd and make it available on PATH, then retry."

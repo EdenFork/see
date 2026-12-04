@@ -10,7 +10,10 @@
 See is a desktop app for reading source code. Open a folder and you get its tree, tabs, search, symbols, diffs, and a terminal in one window — written in Go and built with [MyGo](https://github.com/egoist/mygo), drawn natively, with no web view in the stack.
 
 
-<img width="3344" height="2300" alt="See showing a Go project with the file navigator, a hex view, a Markdown preview and a terminal" src="resources/screenshot.webp" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/shots/hero-dark.webp">
+  <img alt="See showing a Go project with the file navigator, a hex view, a Markdown preview and a terminal" src="resources/screenshot.webp">
+</picture>
 
 
 ## Install
@@ -79,6 +82,14 @@ Use `see` or `see .` for the current folder, `see /path/to/project` to open a fo
 - **Run** — a terminal rooted in the open workspace, with split panes and an experimental tabbed panel available in Beta Features.
 - **Settle in** — system, light, or dark appearance, editor and terminal preferences, recent folders, and a notice when files change on disk.
 
+## Review a GitHub pull request
+
+Install [GitHub CLI](https://cli.github.com/) on `PATH` and sign in with `gh auth login`. In a trusted repository, choose **Git: Review Pull Request** from the command palette or use the pull-request button beside **Changes** in the Git navigator. See opens the current branch’s PR. If the branch has none, enter a PR number for the repository; opening a review does not check out the branch.
+
+Return reviewers start at **Since last review** when their previous reviewed commit is available. Choose **Full pull request** to see the complete diff. Select a file to scroll to its patch, or expand an inline discussion. An outdated thread keeps the original diff context instead of attaching to a line in the new version. Select a new-side line and choose **Open corresponding source** to continue reading in the editor when the checkout matches the PR. Switch back to the review tab to resume.
+
+**Viewed** and saved line-comment drafts are local. **Submit review…** lets you review the decision and summary before **Publish on GitHub** sends your pending comments. Drafts from an older head are not moved to new lines automatically. Resolving or reopening a thread is a separate GitHub action with its own confirmation; it does not mark the file viewed or approve the PR.
+
 ## Working with files
 
 ### Windows, tabs, and previews
@@ -113,6 +124,14 @@ Use **Ctrl+G** or **Go to Line** in the command palette, then enter `:42` or `:4
 
 Use **Next Counterpart** or **Previous Counterpart** to cycle through related files in the same folder, such as `server.go` and `server_test.go` or `Widget.h` and `Widget.mm`. The shortcuts are **Ctrl+Cmd+↓/↑** on macOS and **Ctrl+Shift+↓/↑** on Windows and Linux. To choose a file directly, open **Related Items → Counterparts** in the jump bar.
 
+### WakaTime
+
+In **Settings → WakaTime**, paste your [WakaTime API key](https://wakatime.com/settings/api-key) and choose **Save**. On first use, See downloads and verifies the official WakaTime CLI in your user cache. Leave the key blank and See never downloads or starts the CLI, even if you already use WakaTime in another editor. Clear the field and save to stop tracking across all See windows.
+
+In trusted workspaces, reading and editing source count as coding; saving a changed file marks a write. Reading a file diff counts as code reviewing. Activity on the same file and in the same category is limited to one heartbeat every two minutes, except for writes. An idle window sends no periodic heartbeats.
+
+See honors exclusion and name-hiding rules in the user’s `[settings]` section of `.wakatime.cfg`. To avoid using the wrong account or destination, it skips files under project-level `.wakatime` configurations and does not report when the user configuration uses `import_cfg`.
+
 ### Markdown preview
 
 For a Markdown file, use the preview button in the editor bar or **Cmd+Shift+V** to open a preview tab, and drag that tab to an editor edge to read it beside the source. The preview uses the current buffer, so unsaved edits show up in it.
@@ -143,6 +162,7 @@ Language support comes from external servers. See installs and manages the ones 
 | --- | --- | --- |
 | [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) | workspace text search | **Settings → Search**, `SEE_RG`, or `PATH` |
 | [gopls](https://go.dev/gopls/) | Go definitions and hover help | **Settings → Code Intelligence**, `SEE_GOPLS`, `PATH`, or Go's bin directories |
+| [SourceKit-LSP](https://github.com/swiftlang/sourcekit-lsp) | Swift code navigation and diagnostics | Xcode or a Swift toolchain with `sourcekit-lsp` on `PATH`; set `SEE_SOURCEKIT_LSP` to an absolute path to choose another copy |
 | **tsrs** | TypeScript and JavaScript support | **Settings → Code Intelligence**, `SEE_TYPESCRIPT_LANGUAGE_SERVER`, or `PATH` |
 | **csharp-ls** | C# code navigation and editor assistance | `SEE_CSHARP_LS`, `PATH`, or the .NET global tools directory |
 | **sourcekit-lsp** | Swift code navigation and editor assistance | Xcode or a Swift toolchain on `PATH` |
@@ -234,7 +254,7 @@ Settings and recent folders are stored in `See/config.json` under the operating 
 
 #### Language servers
 
-See wires in gopls, tsrs, clangd, cmake-language-server, csharp-ls, and sourcekit-lsp for the files they cover.
+See wires in gopls, tsrs, clangd, cmake-language-server, csharp-ls, and SourceKit-LSP for the files they cover.
 
 C# 项目使用 `csharp-ls`。安装 .NET 11 SDK 后运行 `dotnet tool install --global csharp-ls`，在 See 中打开包含 `.csproj` 或解决方案的文件夹，信任该文件夹后打开 `.cs` 文件即可跳转到定义、查看悬停帮助和查找引用。可在「设置 → 代码智能」查看服务器状态。See 会在 `PATH` 和 .NET 全局工具目录中查找，也可以用 `SEE_CSHARP_LS` 指定可执行文件的绝对路径。
 
@@ -258,7 +278,7 @@ Point See at another server with the `lsp` array of the configuration file:
 
 `name` is what Settings, the toolbar and the logs call the server. `extensions` are the file extensions it covers, `command` the executable and its arguments. `languages`, the LSP language IDs the server reports for them, default to the first; `"env"` adds environment variables and `"initializationOptions"` is sent verbatim when the server starts.
 
-A configured server can override the default for `.cs` files or claim a file no built-in server covers. All servers run only in a folder the user trusts.
+A configured server can override the default for `.cs` or `.swift` files, or claim a file no built-in server covers. Like the built-in servers, it runs only in a folder the user trusts — See asks before starting any of them.
 
 ## Release
 
@@ -268,7 +288,9 @@ EdenFork 的版本号使用 `X.Y.Z.eden`。提交版本号和更新日志后，�
 
 ### Upstream release process
 
-Prepare user-facing notes from the commits since the last release. Run `python3 scripts/changelog/changelog.py context` to collect the commit messages and changed files; use `--from <tag> --to <ref>` for another range. The [AI drafting prompt](./scripts/changelog/AI-PROMPT.md) explains how to turn that evidence into an Unreleased draft and verify it against the code. Fetch tags first if the checkout is shallow or missing tags.
+Prepare user-facing notes from the commits since the last release. Run `python3 scripts/changelog/changelog.py context` to collect commit messages, authors, PR links where available, and changed files; use `--from <tag> --to <ref>` for another range. The [AI drafting prompt](./scripts/changelog/AI-PROMPT.md) explains how to format the credits in an Unreleased draft and verify it against the code. Fetch tags first if the checkout is shallow or missing tags.
+
+With an authenticated GitHub CLI, the context command looks up PR authors’ GitHub handles. Use `--offline` to skip lookups and keep Git author names.
 
 Review [`CHANGELOG.md`](./CHANGELOG.md), move the Unreleased notes into a new `## <version>` section, and set the same `version` in [`mygo.json`](./mygo.json). Check the notes, commit both files, and push the commit and matching tag, for example:
 

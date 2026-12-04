@@ -89,14 +89,14 @@ func TestFindConfigured(t *testing.T) {
 	}
 }
 
-func TestWorkspaceSpecsDropsEmptyAndIncludesSwift(t *testing.T) {
-	got := WorkspaceSpecs([]config.LSPConfig{
+func TestConfiguredSpecsDropsEmpty(t *testing.T) {
+	got := ConfiguredSpecs([]config.LSPConfig{
 		{Name: "ok", Extensions: []string{".rs"}, Command: []string{"myls"}},
 		{Name: "", Extensions: []string{".rs"}, Command: []string{"myls"}},
 		{Name: "no-command", Extensions: []string{".rs"}},
 		{Name: "no-coverage", Command: []string{"myls"}},
 	})
-	if len(got) != 2 || got[0].Name != "ok" || got[1].Name != "sourcekit-lsp" {
+	if len(got) != 1 || got[0].Name != "ok" {
 		t.Fatalf("kept %+v", got)
 	}
 }

@@ -60,6 +60,7 @@ func TestExplicitEnvCandidatesReportDenial(t *testing.T) {
 	}{
 		{"SEE_CLANGD", "clangd", FindClangd},
 		{"SEE_CSHARP_LS", "csharp-ls", FindCSharpLS},
+		{"SEE_SOURCEKIT_LSP", "sourcekit-lsp", FindSourceKitLSP},
 		{"SEE_CMAKE_LANGUAGE_SERVER", "cmake-language-server", FindCMakeServer},
 		{"SEE_TYPESCRIPT_LANGUAGE_SERVER", "tsrs", FindTypeScript},
 	} {

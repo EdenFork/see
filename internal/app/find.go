@@ -335,7 +335,7 @@ func (a *App) openMatch(k findKey) {
 	m := file.Matches[k.match]
 	a.cancelNav()
 	pos := editor.Pos{Line: m.Line, Col: m.Col}
-	a.openIn(a.focus, k.path, goTo{pos: &pos, selLen: m.End - m.Col})
+	a.recordSourceOpen(a.openIn(a.focus, k.path, goTo{pos: &pos, selLen: m.End - m.Col}))
 }
 
 // ----- Open Quickly: files by name, ranked by sahilm/fuzzy -----
@@ -611,7 +611,7 @@ func (a *App) rankCommands(query string) ([]command, []search.Scored) {
 			if !a.canShowFileHistory() {
 				continue
 			}
-		case "git.revealHead", "git.jumpToDate", "git.showLog", "git.showHistory":
+		case "git.reviewPullRequest", "git.revealHead", "git.jumpToDate", "git.showLog", "git.showHistory":
 			if a.git.root == "" {
 				continue
 			}
@@ -762,8 +762,21 @@ func (a *App) searchSymbols(query string) {
 	q.symbolCancel, q.symbolLoading = cancel, true
 	gen, ranked, request := a.gen, q.ranked, q.gen
 	servers := []*langserver.Server{a.lsp, a.tsLSP, a.clangLSP, a.cmakeLSP}
-	if m := a.serverFor(".cs"); m != nil {
-		servers = append(servers, m)
+	var active []langserver.Client
+	for _, m := range a.customLSPs {
+		if c := m.Current(); c != nil {
+			active = append(active, c)
+		}
+	}
+	if a.swiftLSP != nil {
+		if c := a.swiftLSP.Current(); c != nil {
+			active = append(active, c)
+		}
+	}
+	if a.csharpLSP != nil {
+		if c := a.csharpLSP.Current(); c != nil {
+			active = append(active, c)
+		}
 	}
 	go func() {
 		defer cancel()
@@ -776,31 +789,34 @@ func (a *App) searchSymbols(query string) {
 			symbols []quickSymbol
 			err     error
 		}
-		answers := make(chan answer, len(servers))
-		count := 0
+		answers := make(chan answer, len(servers)+len(active))
+		queryClient := func(c langserver.Client, err error) {
+			var out []quickSymbol
+			if err == nil {
+				if client, ok := c.(interface {
+					WorkspaceSymbols(context.Context, string) ([]lsp.WorkspaceSymbol, error)
+				}); ok {
+					var symbols []lsp.WorkspaceSymbol
+					symbols, err = client.WorkspaceSymbols(ctx, query)
+					for _, s := range symbols {
+						if path, e := uriutil.ToPath(s.Location.URI); e == nil {
+							out = append(out, quickSymbol{target: target{path: path, pos: s.Location.Range.Start}, enc: c.Encoding(), name: s.Name})
+						}
+					}
+				}
+			}
+			answers <- answer{out, err}
+		}
+		count := len(active)
+		for _, c := range active {
+			go queryClient(c, nil)
+		}
 		for _, m := range servers {
 			if m == nil {
 				continue
 			}
 			count++
-			go func(m *langserver.Server) {
-				c, err := m.Get(ctx)
-				var out []quickSymbol
-				if err == nil {
-					if client, ok := c.(interface {
-						WorkspaceSymbols(context.Context, string) ([]lsp.WorkspaceSymbol, error)
-					}); ok {
-						var symbols []lsp.WorkspaceSymbol
-						symbols, err = client.WorkspaceSymbols(ctx, query)
-						for _, s := range symbols {
-							if path, e := uriutil.ToPath(s.Location.URI); e == nil {
-								out = append(out, quickSymbol{target: target{path: path, pos: s.Location.Range.Start}, enc: c.Encoding(), name: s.Name})
-							}
-						}
-					}
-				}
-				answers <- answer{out, err}
-			}(m)
+			go func() { queryClient(m.Get(ctx)) }()
 		}
 		var symbols []quickSymbol
 		var firstErr error
@@ -860,6 +876,7 @@ func (a *App) chooseQuick(i int) {
 		a.cancelNav()
 		offset := st.Buffer.Offset(editor.Pos{Line: q.line - 1, Col: max(q.col-1, 0)})
 		st.Select(offset, offset)
+		a.recordActiveTab(a.focus)
 		a.focusEditor = st
 		q.open = false
 		return
@@ -876,7 +893,7 @@ func (a *App) chooseQuick(i int) {
 			}
 			a.cancelNav()
 			pos := s.target.pos
-			a.openIn(a.focus, s.target.path, goTo{lsp: &pos, enc: s.enc})
+			a.recordSourceOpen(a.openIn(a.focus, s.target.path, goTo{lsp: &pos, enc: s.enc}))
 		}
 		return
 	}
@@ -895,7 +912,7 @@ func (a *App) chooseQuick(i int) {
 		if q.col > 0 {
 			pos.Col = q.col - 1
 		}
-		a.openFile(path, &pos)
+		a.recordSourceOpen(a.openFile(path, &pos))
 	} else {
 		a.previewOpen(a.workspaceFilePath(p), true)
 	}

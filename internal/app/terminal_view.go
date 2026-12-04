@@ -36,7 +36,7 @@ func (a *App) termViewBar(c *ui.Context) {
 			ui.Row(c).FillHeight().Padding(0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
 				a.termViewTab(c, panelTerminal, "terminal", locales.Terminal(), icPrompt)
 				a.termViewTab(c, panelOutput, "output", locales.MsgOutput(), icLines)
-				a.termViewTab(c, panelTasks, "tasks", taskMessage("tasksTitle"), nil)
+				a.termViewTab(c, panelTasks, "tasks", taskMessage("tasksTitle"), icHammer)
 				a.termViewTab(c, panelReferences, "references", locales.MsgReferences(), icPin)
 				a.termViewTab(c, panelCalls, "calls", a.hierarchyText(""), icRelated)
 			})
@@ -138,6 +138,11 @@ func (a *App) termTerminalView(c *ui.Context, tab *termTab, p *termPane) {
 		return
 	}
 	tp := &a.term
+	scroll := terminal.ScrollMultiplier{Discrete: float32(a.cfg.TermScrollDiscrete), Precision: float32(a.cfg.TermScrollPrecision)}
+	if scroll != p.scrollMultiplier {
+		p.term.SetScrollMultiplier(scroll)
+		p.scrollMultiplier = scroll
+	}
 	v := terminal.View(c, p.term).Fill().Label(locales.MsgTerminal()+p.title).FocusBind(&tp.focus, p)
 	if tp.focusReq == p && tp.view == panelTerminal && tp.active == tab {
 		tp.focus, tp.focusReq = p, nil
@@ -147,6 +152,8 @@ func (a *App) termTerminalView(c *ui.Context, tab *termTab, p *termPane) {
 		tab.active = p
 		tp.active = tab
 		p.attention = false
+	} else if a.cfg.TermDimUnfocused {
+		v.Opacity(0.75)
 	}
 }
 
