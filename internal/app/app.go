@@ -103,6 +103,8 @@ type App struct {
 	workspaceFolders    []workspace.Folder
 	workspaceChanged    bool
 	workspaceSettings   workspace.Settings
+	folderSettings      map[string]workspace.Settings // a folder's own .vscode settings, where it has any
+	offeredNests        map[string]bool               // nests opening has shown, so a collapse stays closed
 	workspaceRootsEpoch uint64
 	gen                 int // bumped when the workspace changes; late results of an old one are dropped
 	wsCtx               context.Context
@@ -134,12 +136,13 @@ type App struct {
 	localHistoryWrites sync.WaitGroup
 	layout             *layout
 	maximized          *group
+	dropActions        []func()
 	recents            []string // the files activated lately, across groups, most recent last
 	focus              *group
 	focusGroupTarget   *group
 	nextGroup          int
 	focusEditor        *editor.State // an editor to give the keyboard to
-	focusImage         string        // an image preview to give the keyboard to once loaded
+	focusPreview       string        // a preview to give the keyboard to once loaded
 	closed             []closedTab   // tabs Reopen Closed Tab can bring back, most recent last
 	quickHelp          *editor.State
 	quickHelpBounds    ui.Rect
@@ -225,6 +228,7 @@ type App struct {
 	settings      settingsState
 	find          findState
 	problems      problemsState
+	problemGroups problemGroups // the Problems navigator's rows of the frame being built
 	bookmarksUI   bookmarksState
 	quick         quickOpen
 	jumpDate      jumpToDate
@@ -304,6 +308,7 @@ type doc struct {
 	markdownText    string
 	markdownVersion uint64
 	markdownCached  bool
+	mermaid         mermaidRender
 	hex             *hexState
 
 	previewOpened     bool // previewed open: the editor's birth does not take the keyboard
@@ -654,6 +659,7 @@ func (a *App) syncWorkspaceFolders(folders []workspace.Folder) {
 		a.tree.Open.Remove(root)
 	}
 	a.workspaceFolders = slices.Clone(folders)
+	a.reloadFolderSettings()
 	a.workspaceChanged = !a.isCodeWorkspace()
 	a.root = folders[0].Path
 	a.realRoot = a.root
@@ -751,6 +757,7 @@ func (a *App) openWorkspace(dir string) {
 	a.closeWorkspace()
 	a.workspaceID = workspaceID
 	a.workspaceFolders = folders
+	a.reloadFolderSettings()
 	a.workspaceSettings = normalizedWorkspaceSettings(settings)
 	a.workspaceChanged = !isCodeWorkspace && a.multiRootWorkspacesEnabled() && len(a.cfg.Workspaces[workspaceID].Folders) > 0
 	a.workspaceRootsEpoch++
@@ -880,6 +887,9 @@ func (a *App) closeWorkspace() {
 	a.saveConfig()
 	a.regexPlayground = nil
 	a.regexToolWindow.resetWorkspace()
+	a.inspector.stopFollowing()
+	a.inspector = quickHelpInspector{}
+	a.rightNavigator = navNone
 	for _, g := range a.groups() {
 		a.cancelPendingPreview(g)
 	}
@@ -904,6 +914,8 @@ func (a *App) closeWorkspace() {
 	a.root, a.realRoot, a.workspaceID = "", "", ""
 	a.workspaceFolders, a.workspaceChanged = nil, false
 	a.workspaceSettings = workspace.Settings{}
+	a.folderSettings = nil
+	a.offeredNests = nil
 	a.watchCancels = nil
 	a.recents = nil
 	a.dirs = map[string]*dirState{}
@@ -938,7 +950,7 @@ func (a *App) closeWorkspace() {
 	releaseStandalonePaths(a)
 	a.standaloneSessionDocs = make(map[string]struct{})
 	a.discardedSessionDocs = make(map[string]struct{})
-	a.host.SetTitle("See")
+	a.host.SetTitle(appName())
 }
 
 // saveConfigSoon saves the settings once they stop changing for a
@@ -986,6 +998,9 @@ func (a *App) loadDir(dir string) {
 	d.loading = true
 	d.seq++
 	seq, gen, ctx := d.seq, a.gen, a.wsCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		es, err := workspace.ReadDir(ctx, dir)
 		a.post.Post(func() {
@@ -998,7 +1013,7 @@ func (a *App) loadDir(dir string) {
 				return
 			}
 			d.entries, d.err, d.loaded = es, nil, true
-			a.computeNested(d)
+			a.computeNested(d, dir)
 		})
 	}()
 }
@@ -1072,10 +1087,9 @@ func (a *App) entryPaths(d *dirState) []string {
 	return out
 }
 
-// computeNested groups the directory's files under their parents, by
-// vscode-file-nesting-config's rules: a component's tests and styles,
-// a config's sibling dotfiles.
-func (a *App) computeNested(d *dirState) {
+// computeNested groups the directory's files under their parents, by the
+// rules in force: a component's tests and styles, a manifest's lockfile.
+func (a *App) computeNested(d *dirState, dir string) {
 	names := make([]string, 0, len(d.entries))
 	byName := map[string]workspace.Entry{}
 	for _, e := range d.entries {
@@ -1085,14 +1099,118 @@ func (a *App) computeNested(d *dirState) {
 		names = append(names, e.Name)
 		byName[e.Name] = e
 	}
+	mode, expand, patterns := a.nestingSettings(dir)
 	d.nested = map[string][]string{}
-	for child, parent := range filenesting.Parents(names) {
+	for child, parent := range a.nestedFiles(names, mode, patterns) {
 		pe, ce := byName[parent], byName[child]
 		if pe.Path == "" || ce.Path == "" {
 			continue
 		}
 		d.nested[pe.Path] = append(d.nested[pe.Path], ce.Path)
 	}
+	if a.nestExpands(expand) {
+		a.openNests(d)
+	}
+}
+
+// nestedFiles groups a directory's filenames under their parents with the
+// rules in force. A project's explorer.fileNesting.patterns win over the
+// setting's tier, and an explicit off on either side wins over both: hiding a
+// file the project meant to see is the mistake worth guarding against.
+func (a *App) nestedFiles(names []string, mode filenesting.Mode, patterns map[string]string) map[string]string {
+	if mode == filenesting.Off {
+		return nil
+	}
+	if len(patterns) > 0 {
+		return filenesting.FromPatterns(names, patterns)
+	}
+	return filenesting.Parents(names, mode)
+}
+
+// nestingSettings resolves the rules in force in dir: the tier the setting
+// picks, a project's say on whether files nest at all and whether nests open,
+// and its own patterns where it lists any. A folder's own .vscode settings
+// come over the workspace file's, as VS Code resolves its settings.
+func (a *App) nestingSettings(dir string) (filenesting.Mode, *bool, map[string]string) {
+	folder := a.folderSettings[a.workspaceRootForPath(dir)]
+	enabled, expand, patterns := folder.FileNestingEnabled, folder.FileNestingExpand, folder.FileNestingPatterns
+	if enabled == nil {
+		enabled = a.workspaceSettings.FileNestingEnabled
+	}
+	if expand == nil {
+		expand = a.workspaceSettings.FileNestingExpand
+	}
+	if len(patterns) == 0 {
+		patterns = a.workspaceSettings.FileNestingPatterns
+	}
+	mode := filenesting.Related
+	switch a.cfg.FileNesting {
+	case "off":
+		mode = filenesting.Off
+	case "full":
+		mode = filenesting.Full
+	}
+	if enabled != nil && !*enabled {
+		mode = filenesting.Off
+	}
+	return mode, expand, patterns
+}
+
+// nestExpands reports whether a nest opens as it appears, the project's say
+// over the setting's.
+func (a *App) nestExpands(project *bool) bool {
+	if project != nil {
+		return *project
+	}
+	return a.cfg.FileNestingExpanded()
+}
+
+// openNests shows the nests of a directory the first time it lists them, so a
+// nested file is in the tree rather than a chevron away. A nest the user
+// closed stays closed: only one never offered opens.
+func (a *App) openNests(d *dirState) {
+	if len(d.nested) == 0 {
+		return
+	}
+	if a.offeredNests == nil {
+		a.offeredNests = map[string]bool{}
+	}
+	for parent := range d.nested {
+		if a.offeredNests[parent] {
+			continue
+		}
+		a.offeredNests[parent] = true
+		a.tree.Open.Add(parent)
+	}
+}
+
+// reloadFolderSettings reads each workspace folder's own .vscode settings. A
+// project carries its nesting rules with it, and its silence about them stays
+// See's to fill.
+func (a *App) reloadFolderSettings() {
+	a.folderSettings = map[string]workspace.Settings{}
+	for _, folder := range a.workspaceFolders {
+		s := workspace.ReadFolderSettings(folder.Path)
+		if s.FileNestingEnabled != nil || s.FileNestingExpand != nil || len(s.FileNestingPatterns) > 0 {
+			a.folderSettings[folder.Path] = s
+		}
+	}
+}
+
+// regroup works out the nesting of every directory listed again, so a rule
+// that changed shows without reading the folders from disk.
+func (a *App) regroup() {
+	for dir, d := range a.dirs {
+		if d.loaded {
+			a.computeNested(d, dir)
+		}
+	}
+}
+
+// nestingSettingChanged applies a new nesting setting to what is on screen.
+func (a *App) nestingSettingChanged() {
+	a.regroup()
+	a.settingsChanged()
 }
 
 func (a *App) hiddenPath(p string) bool {
@@ -1172,7 +1290,7 @@ func (a *App) refreshDir(dir string) {
 // refreshAll reads every loaded directory and open document again, for
 // when watching is not possible.
 func (a *App) refreshAll() {
-	a.refreshGit()
+	a.refreshGitForUser()
 	a.invalidateHover()
 	for dir := range a.dirs {
 		a.refreshDir(dir)
@@ -1444,7 +1562,10 @@ func (a *App) showLoaded(g *group, d *doc) {
 			}
 		}
 	}
-	if to.selLen > 0 {
+	if to.endLine > 0 {
+		end := d.buf.Snapshot().LineEnd(min(to.endLine, d.buf.LineCount()) - 1)
+		st.Select(end, d.buf.Offset(p))
+	} else if to.selLen > 0 {
 		off := d.buf.Offset(p)
 		st.Select(off, min(off+to.selLen, d.buf.Len()))
 	}
@@ -1713,10 +1834,12 @@ func (a *App) newEditor(g *group, d *doc) *editor.State {
 	if d.buf.Version() == d.diagnosticVersion {
 		st.SetDiagnostics(d.diagnosticVersion, d.diagnostics)
 	}
-	st.OnDefinition = func(offset int) { a.goToDefinition(g, d, offset) }
+	st.OnDefinition = func(offset int) {
+		a.observeFocusedGroup(g)
+		a.goToDefinition(g, d, offset)
+	}
 	st.OnCompletion = func(req editor.CompletionRequest) { a.requestCompletions(g, d, st, req) }
 	a.loadGitBase(d)
-	st.ReplaceContextMenu = true
 	st.ContextMenu = func(menu *ui.Menu) { a.editorContextMenu(menu, g, d, st) }
 	st.OnHover = func(r editor.HoverRequest) { a.hoverAt(d, st, r) }
 	st.RenderHover = func(c *ui.Context, panel ui.Element, h *editor.HoverCard) {
@@ -1761,9 +1884,9 @@ func (a *App) userOpen(path string) {
 	if d != nil {
 		d.previewOpened, d.focusOnLoad = false, false
 	}
-	a.focusImage = ""
+	a.focusPreview = ""
 	if isImagePath(a.activePath()) {
-		a.focusImage = a.activePath()
+		a.focusPreview = a.activePath()
 	}
 	if st := a.activeEditor(); st != nil {
 		a.focusEditor = st
@@ -1797,7 +1920,7 @@ func (a *App) previewOpen(path string, focus ...bool) {
 			a.activateIn(g, path)
 			a.recordSourceOpen(a.docs[path])
 		}
-		a.focusImage = ""
+		a.focusPreview = ""
 		return
 	}
 	for _, other := range a.groups() {
@@ -1807,7 +1930,7 @@ func (a *App) previewOpen(path string, focus ...bool) {
 			} else {
 				a.recordSourceOpen(a.openIn(other, path, goTo{}))
 			}
-			a.focusImage = ""
+			a.focusPreview = ""
 			return
 		}
 	}
@@ -1827,7 +1950,7 @@ func (a *App) previewOpen(path string, focus ...bool) {
 	outgoing := g.active
 	a.cancelNav()
 	d := a.openInMode(g, path, goTo{}, false)
-	a.focusImage = "" // a single-click preview keeps focus in the tree
+	a.focusPreview = "" // a single-click preview keeps focus in the tree
 	if a.focus != g {
 		return
 	}
@@ -1893,9 +2016,9 @@ func (a *App) userActivateIn(g *group, path string) {
 	a.cancelNav()
 	a.activateIn(g, path)
 	a.recordActiveTab(g)
-	a.focusImage = ""
+	a.focusPreview = ""
 	if isImagePath(path) {
-		a.focusImage = path
+		a.focusPreview = path
 	}
 	if st := g.eds[path]; st != nil {
 		a.focusEditor = st
@@ -1969,7 +2092,7 @@ func (a *App) goToLocation(g *group, d *doc, offset int, kind string) {
 	a.observeFocusedGroup(g)
 	m := a.serverFor(d.path)
 	if m == nil {
-		a.flash(locales.MsgNoLanguageServerIsConfiguredForThisFile())
+		a.note(locales.MsgNoLanguageServerIsConfiguredForThisFile())
 		return
 	}
 	if !a.workspaceTrusted() {
@@ -2066,16 +2189,16 @@ func (a *App) locationFound(g *group, from nav.Entry, targets []target, enc stri
 		a.lspFailure(err)
 	case len(targets) == 0 && skipped > 0:
 		if kind != "definition" {
-			a.flash(navigationText(kind, "Unavailable"))
+			a.note(navigationText(kind, "Unavailable"))
 			return
 		}
-		a.flash(locales.MsgTheDefinitionIsInAPlaceThatIs())
+		a.note(locales.MsgTheDefinitionIsInAPlaceThatIs())
 	case len(targets) == 0:
 		if kind != "definition" {
-			a.flash(navigationText(kind, "Empty"))
+			a.note(navigationText(kind, "Empty"))
 			return
 		}
-		a.flash(locales.MsgNoDefinitionFound())
+		a.note(locales.MsgNoDefinitionFound())
 	case len(targets) == 1:
 		a.jump(g, from, targets[0], enc)
 	default:
@@ -2094,7 +2217,7 @@ func (a *App) lspFailure(err error) {
 	var failure *operr.Error
 	switch {
 	case errors.As(err, &failure) && failure.Kind == operr.Unsupported:
-		a.flash(locales.Unavailable() + ": " + failure.Operation)
+		a.note(locales.Unavailable() + ": " + failure.Operation)
 	case errors.As(err, &failure) && failure.Status == operr.Persistent:
 		// A spent restart budget surfaces as bare "unexpected (persistent)"
 		// in Error(); the user needs the server named and the way back.
@@ -2422,7 +2545,7 @@ func (a *App) findUsagesAt(callers bool, anchor ui.Point, validAnchor bool) {
 	}
 	m := a.serverFor(d.path)
 	if m == nil {
-		a.flash(locales.MsgNoLanguageServerIsConfiguredForThisFile())
+		a.note(locales.MsgNoLanguageServerIsConfiguredForThisFile())
 		return
 	}
 	if !a.workspaceTrusted() {
@@ -2489,10 +2612,10 @@ func (a *App) findUsagesAt(callers bool, anchor ui.Point, validAnchor bool) {
 			}
 			if len(targets) == 0 {
 				if skipped > 0 {
-					a.flash(locales.MsgResultsAreNotInLocalFiles())
+					a.note(locales.MsgResultsAreNotInLocalFiles())
 				} else {
 					display := referenceTitle(name)
-					a.flash(locales.Catalog.Format(i18n.Locale(), "msgNoSFound", map[string]any{"name": display}))
+					a.note(locales.Catalog.Format(i18n.Locale(), "msgNoSFound", map[string]any{"name": display}))
 				}
 				return
 			}

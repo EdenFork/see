@@ -117,7 +117,7 @@ func (a *App) openMarkdownTab(g *group) {
 		return
 	}
 	path := tabPath(g.active)
-	if !isMarkdown(path) || a.docs[path] == nil {
+	if !a.hasRenderedPreview(path) || a.docs[path] == nil {
 		return
 	}
 	key := markdownTab(path)
@@ -132,6 +132,7 @@ func (a *App) openMarkdownTab(g *group) {
 		g.addTab(key, at)
 	}
 	a.activateIn(g, key)
+	a.focusPreview = key
 	a.recordSourceOpen(a.docs[path])
 	a.showLoaded(g, a.docs[path])
 }
@@ -142,7 +143,7 @@ func (a *App) openMarkdownTab(g *group) {
 // returned from, which AnchorVersion asks again for a heading already
 // there. Everything else opens as a document link's target does.
 func (a *App) openMarkdownLink(d *doc, o *markdown.Options, dest string) {
-	if strings.HasPrefix(dest, "#") {
+	if fragment, ok := strings.CutPrefix(dest, "#"); ok && fileLinkAnchor(fragment).pos == nil {
 		o.Anchor = dest
 		o.AnchorVersion++
 		return
@@ -163,8 +164,9 @@ func (a *App) markdownView(c *ui.Context, g *group, d *doc) {
 		d.markdownText, d.markdownVersion, d.markdownCached = d.buf.String(), v, true
 	}
 	scroll := ui.Scroll(c.Key(d.path)).Grow(1).FillWidth().Focusable()
-	if a.focusGroupTarget == g {
+	if a.focusGroupTarget == g || (a.focusPreview == g.active && a.focus == g) {
 		scroll.Focus()
+		a.focusPreview = ""
 	}
 	if a.focusGroupTarget == nil && scroll.FocusWithin() && a.focus != g {
 		a.observeFocusedGroup(g)

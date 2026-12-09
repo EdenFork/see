@@ -1,21 +1,20 @@
 package app
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"see/internal/config"
+	"see/internal/uri"
 	"see/locales"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 )
 
 // The bottom panel: the legacy right-strip terminal list by default, or
@@ -81,6 +80,7 @@ type termPane struct {
 	scrollMultiplier terminal.ScrollMultiplier
 	title            string
 	attention        bool
+	closed           bool // the user closed it; late callbacks must not revive it
 	lastText         string
 	lastSeen         time.Time // the last time its program printed
 	polled           time.Time
@@ -168,14 +168,14 @@ func (a *App) newTerm(p *termPane, dir string) error {
 		},
 		OnTitle: func(title string) {
 			a.post.Post(func() {
-				if a.gen == gen {
+				if a.gen == gen && !p.closed {
 					p.title = title
 				}
 			})
 		},
 		OnExit: func(int) {
 			a.post.Post(func() {
-				if a.gen == gen {
+				if a.gen == gen && !p.closed {
 					a.closePane(p) // as VS Code closes a terminal whose shell ended
 				}
 			})
@@ -183,16 +183,14 @@ func (a *App) newTerm(p *termPane, dir string) error {
 		OnBell: func() {
 			a.post.Post(func() {
 				if a.gen == gen {
-					p.attention = true
-					a.notifyTerminal(p.title, "")
+					a.terminalEvent(p, p.title, "")
 				}
 			})
 		},
 		OnNotify: func(title, body string) {
 			a.post.Post(func() {
 				if a.gen == gen {
-					p.attention = true
-					a.notifyTerminal(title, body)
+					a.terminalEvent(p, title, body)
 				}
 			})
 		},
@@ -280,6 +278,17 @@ func terminalEditSequence(mods ui.Modifiers, key ui.Key) (string, bool) {
 		return "\x0b", true // Control+K: to the line's end
 	}
 	return "", false
+}
+
+// terminalEvent reports a bell or notification escape of p, unless the
+// user already closed the pane: a callback queued before the close must
+// not revive it, nor tell the user about a terminal that is gone.
+func (a *App) terminalEvent(p *termPane, title, body string) {
+	if p.closed {
+		return
+	}
+	p.attention = true
+	a.notifyPaneTerminal(p, title, body)
 }
 
 // withTerminal runs fn once the emulator's library is loaded, which may
@@ -421,6 +430,7 @@ func (a *App) closePane(p *termPane) {
 		if i < 0 {
 			continue
 		}
+		p.closed = true
 		if p.term != nil {
 			p.term.Close()
 		}
@@ -823,47 +833,54 @@ func shellName() string {
 	return "shell"
 }
 
-// termLink matches a path printed with a line, and a column: main.go:12:3.
-var termLink = regexp.MustCompile(`^(.+?)(?::(\d+))?(?::(\d+))?$`)
-
-// openTermLink opens a file path a terminal printed, which Cmd+click
-// opens, in the editor, at its line and column; other links open with
-// the system. It runs on the UI thread.
+// openTermLink opens a file path or local file:// URI a terminal printed
+// (or linked via OSC 8), which Cmd+click opens, in the editor, at its
+// location; other links open with the system. It runs on the UI thread.
 func (a *App) openTermLink(p *termPane, link string) bool {
+	var path, fragment string
 	if strings.Contains(link, "://") {
-		return false
-	}
-	m := termLink.FindStringSubmatch(link)
-	if m == nil {
-		return false
-	}
-	path := m[1]
-	if strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			path = filepath.Join(home, path[2:])
+		u, err := url.Parse(link)
+		if err != nil {
+			return false
+		}
+		path, err = uri.ToPath(link)
+		if err != nil {
+			return false
+		}
+		fragment = u.Fragment
+	} else {
+		if link == "" {
+			return false
+		}
+		path = link
+		if strings.HasPrefix(path, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				path = filepath.Join(home, path[2:])
+			}
+		}
+		if !filepath.IsAbs(path) {
+			dir := a.root
+			if p != nil && p.term != nil && p.term.Dir() != "" {
+				dir = p.term.Dir()
+			}
+			path = filepath.Join(dir, path)
+		}
+		if base, anchor, ok := strings.Cut(path, "#"); ok && fileLinkAnchor(anchor).pos != nil {
+			if _, err := os.Stat(path); err != nil {
+				path, fragment = base, anchor
+			}
 		}
 	}
-	if !filepath.IsAbs(path) {
-		dir := a.root
-		if p.term != nil && p.term.Dir() != "" {
-			dir = p.term.Dir()
-		}
-		path = filepath.Join(dir, path)
-	}
-	fi, err := os.Stat(path)
-	if err != nil || fi.IsDir() {
+	path, to := a.resolveFileLink(path, fragment)
+	if fi, err := os.Stat(path); err != nil || fi.IsDir() {
 		return false
-	}
-	var pos *editor.Pos
-	if m[2] != "" {
-		line, _ := strconv.Atoi(m[2])
-		col, _ := strconv.Atoi(m[3])
-		pos = &editor.Pos{Line: max(line-1, 0), Col: max(col-1, 0)}
 	}
 	a.cancelNav()
-	a.openFile(path, pos)
+	d := a.openFileAt(path, to)
 	if st := a.activeEditor(); st != nil {
 		a.focusEditor = st
+	} else if d != nil && d.loading {
+		d.focusOnLoad = true
 	}
 	return true
 }
@@ -908,14 +925,6 @@ func (a *App) terminalPanel(c *ui.Context) {
 	}
 	a.terminalPanelLegacy(c)
 }
-
-var (
-	icPlus     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`))
-	icTrash    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg>`))
-	icMaximize = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>`))
-	icRestore  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`))
-	icPrompt   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12 18h7"/></svg>`))
-)
 
 func (a *App) terminalFont() terminal.Font {
 	f := terminal.Font{Family: a.cfg.TermFontFamily, Size: float32(a.cfg.TerminalFontSize()), Weight: a.cfg.TermFontWeight, Thicken: a.cfg.TermThicken}

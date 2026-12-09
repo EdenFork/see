@@ -44,12 +44,13 @@ func (a *App) inspectorTabIDs() []string {
 
 // inspectorTab is the page the strip selects, kept over restarts.
 func (a *App) inspectorTab() string {
-	switch a.cfg.InspectorTab {
+	tab := a.inspector.layout.Tab
+	switch tab {
 	case "file", "history":
-		return a.cfg.InspectorTab
+		return tab
 	case inspectorNavigatorTab:
 		if a.rightNavigator != navNone {
-			return a.cfg.InspectorTab
+			return tab
 		}
 	}
 	return "quickhelp"
@@ -58,11 +59,11 @@ func (a *App) inspectorTab() string {
 // setInspectorTab switches the pane's page, as clicking one of Xcode's
 // inspector icons does.
 func (a *App) setInspectorTab(tab string) {
-	if a.cfg.InspectorTab == tab {
+	if a.inspector.layout.Tab == tab {
 		return
 	}
-	a.cfg.InspectorTab = tab
-	a.saveConfigSoon()
+	a.inspector.layout.Tab = tab
+	a.saveInspectorSoon()
 }
 
 // inspectorTabIdx is the strip's index of the page's name.
@@ -88,21 +89,17 @@ func (a *App) setInspectorTabIdx(i int) {
 
 type inspectorSegment struct {
 	icon  *ui.SVG
-	short string
 	label string
 }
 
-// inspectorTabs switches the pane's pages, the same segmented control
-// the navigator bar uses, over a thumb that slides to the choice.
+// inspectorTabs switches the pane's pages with the same icon-only glass
+// segmented track the primary navigator bar uses.
 func (a *App) inspectorTabs(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Padding(8, 10, 10, 10).Children(func() {
-		// The pane is narrow, so the segments share the track equally; the
-		// thumb's pitch is the share the layout gives them.
 		const segGap = 2
 		ids := a.inspectorTabIDs()
 		count := len(ids)
-		// Row padding 10+10, track padding 3+3, and the gaps between segments.
 		segW := (a.inspectorW() - 26 - float32((count-1)*segGap)) / float32(count)
 		in := &a.inspector
 		in.tab = a.inspectorTabIdx()
@@ -113,13 +110,13 @@ func (a *App) inspectorTabs(c *ui.Context) {
 			parts.Track.Border(1, t.Border)
 		}
 		segments := []inspectorSegment{
-			{icPage, inspectorText("inspectorFileShort"), inspectorText("inspectorFileTip")},
-			{icClock, inspectorText("inspectorHistoryShort"), inspectorText("inspectorHistoryTip")},
-			{icQuestion, inspectorText("inspectorQuickHelpShort"), inspectorText("inspectorQuickHelpTip")},
+			{icons.Page, inspectorText("inspectorFileTip")},
+			{icons.Clock, inspectorText("inspectorHistoryTip")},
+			{icons.Question, inspectorText("inspectorQuickHelpTip")},
 		}
 		if a.rightNavigator != navNone {
 			icon, label := navigatorViewSpec(a.rightNavigator)
-			segments = append(segments, inspectorSegment{icon: icon, short: label, label: label})
+			segments = append(segments, inspectorSegment{icon: icon, label: label})
 		}
 		at := parts.Track.AnimateTo("thumb", float32(in.tab), thumbSpring)
 		parts.Track.Children(func() {
@@ -127,16 +124,13 @@ func (a *App) inspectorTabs(c *ui.Context) {
 				Material(glass.Glass{Interactive: true}).PassThrough()
 			for i, s := range segments {
 				i, s := i, s
-				seg := parts.Segment(i).Grow(1).Height(24).Radius(12).Label(s.label).Tooltip(s.label)
+				seg := parts.Segment(i).Grow(1).Height(24).Radius(12).Center().Label(s.label).Tooltip(s.label)
 				seg.Children(func() {
 					color := colors(c).Muted
 					if i == in.tab {
 						color = colors(c).Text
 					}
-					ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
-						symbolIcon(c, s.icon, 13, color)
-						ui.Text(c, s.short).FontSize(10).TextColor(color).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-					})
+					symbolIcon(c, s.icon, 14, color)
 				})
 			}
 		})
@@ -180,7 +174,7 @@ func (a *App) inspectorFileDoc() *doc {
 func (a *App) inspectorFilePage(c *ui.Context) {
 	d := a.inspectorFileDoc()
 	if d == nil || d.untitled || strings.HasPrefix(d.path, diffTabPrefix) {
-		a.inspectorPlaceholder(c, icPage, inspectorText("inspectorNoFile"))
+		a.inspectorPlaceholder(c, icons.Page, inspectorText("inspectorNoFile"))
 		return
 	}
 	ui.Scroll(c).Grow(1).FillWidth().TrackScroll(&a.inspector.fileScroll).
@@ -217,10 +211,10 @@ func (a *App) inspectorFilePage(c *ui.Context) {
 				}
 				row.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						symbolIcon(c, icFolder, 13, colors(c).Muted)
+						symbolIcon(c, icons.Folder, 13, colors(c).Muted)
 						ui.Text(c, loc).FontSize(12).SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(1)
 						ui.Box(c).Grow(1)
-						symbolIcon(c, icExternal, 9, colors(c).Dim)
+						symbolIcon(c, icons.External, 9, colors(c).Dim)
 					})
 				})
 				row.OnClick(func() {
@@ -360,15 +354,15 @@ func (a *App) inspectorHistoryPage(c *ui.Context) {
 	a.syncInspectorHistory()
 	switch {
 	case a.git.root == "":
-		a.inspectorPlaceholder(c, icClock, inspectorText("inspectorNotRepo"))
+		a.inspectorPlaceholder(c, icons.Clock, inspectorText("inspectorNotRepo"))
 	case a.inspectorFileDoc() == nil:
-		a.inspectorPlaceholder(c, icPage, inspectorText("inspectorNoFile"))
+		a.inspectorPlaceholder(c, icons.Page, inspectorText("inspectorNoFile"))
 	case h.loading && len(h.commits) == 0:
 		ui.Column(c).Grow(1).FillWidth().Center().Children(func() { ui.Spinner(c) })
 	case h.err != "":
-		a.inspectorPlaceholder(c, icClock, h.err)
+		a.inspectorPlaceholder(c, icons.Clock, h.err)
 	case len(h.commits) == 0:
-		a.inspectorPlaceholder(c, icClock, inspectorText("inspectorNoHistory"))
+		a.inspectorPlaceholder(c, icons.Clock, inspectorText("inspectorNoHistory"))
 	default:
 		ui.Scroll(c).Grow(1).FillWidth().TrackScroll(&h.scroll).
 			Label(inspectorText("inspectorHistoryPane")).Children(func() {
@@ -397,7 +391,7 @@ func (a *App) inspectorHistoryPage(c *ui.Context) {
 								if compare.Hovered() {
 									compare.Background(colors(c).Pill)
 								}
-								compare.Children(func() { symbolIcon(c, icReplaceMatch, 12, colors(c).Muted) })
+								compare.Children(func() { symbolIcon(c, icons.ReplaceMatch, 12, colors(c).Muted) })
 								if compare.Clicked() {
 									a.compareInspectorRevision(cm.Hash)
 								}

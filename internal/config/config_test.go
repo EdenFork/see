@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,12 +31,33 @@ func TestReaderModeDefaultAndPersistence(t *testing.T) {
 
 func TestInspectorNavigatorTabPersists(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(p, []byte(`{"inspectorTab":"navigator"}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{
+		"quickHelpInspector":true,"quickHelpWidth":320,"inspectorTab":"navigator",
+		"workspaceSessions":{"workspace":{"inspector":{"tab":"navigator","width":350}}}
+	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := Load(p)
-	if c.InspectorTab != "navigator" || len(c.Issues()) != 0 {
-		t.Fatalf("navigator inspector tab did not load cleanly: tab=%q issues=%+v", c.InspectorTab, c.Issues())
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	saved := Load(p)
+	want := WorkspaceInspector{Tab: "navigator", Width: 350}
+	if got := saved.Workspaces["workspace"].Inspector; got == nil || *got != want || len(saved.Issues()) != 0 {
+		t.Fatalf("workspace Inspector did not load cleanly: state=%+v issues=%+v", got, saved.Issues())
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"quickHelpInspector", "quickHelpWidth", "inspectorTab"} {
+		if _, ok := keys[key]; ok {
+			t.Errorf("retired global key %q survived saving", key)
+		}
 	}
 }
 
@@ -274,5 +296,50 @@ func TestFailedSavePreservesPreviousSettingsAndCanRetry(t *testing.T) {
 	loaded = Load(c.Path())
 	if loaded.LastWorkspace != "/replacement" || !loaded.IsTrusted("/original") || !loaded.IsTrusted("/replacement") {
 		t.Fatal("save could not recover after staging failure")
+	}
+}
+
+func TestGitAutoFetchChoicePersists(t *testing.T) {
+	c := Load("")
+	if !c.GitAutoFetchEnabled() {
+		t.Fatal("zero configuration disables auto-fetch")
+	}
+	c.SetGitAutoFetch(false)
+	if c.GitAutoFetchEnabled() {
+		t.Fatal("explicit false still enables auto-fetch")
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	c.SetPath(path)
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := Load(path); loaded.GitAutoFetchEnabled() {
+		t.Fatal("explicit false did not persist")
+	}
+	c.SetGitAutoFetch(true)
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := Load(path); !loaded.GitAutoFetchEnabled() || loaded.GitAutoFetch == nil {
+		t.Fatalf("explicit true did not persist: %+v", loaded.GitAutoFetch)
+	}
+}
+
+func TestFileNestingExpandChoicePersists(t *testing.T) {
+	c := Load("")
+	if !c.FileNestingExpanded() {
+		t.Fatal("zero configuration keeps nests closed")
+	}
+	c.SetFileNestingExpand(false)
+	if c.FileNestingExpanded() {
+		t.Fatal("explicit false still expands nests")
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	c.SetPath(path)
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := Load(path); loaded.FileNestingExpanded() {
+		t.Fatal("explicit false did not persist")
 	}
 }

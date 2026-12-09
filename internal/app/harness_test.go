@@ -15,6 +15,7 @@ import (
 
 	"see/internal/avatar"
 	"see/internal/config"
+	"see/internal/localhistory"
 	"see/internal/lsp"
 	"see/internal/platform"
 
@@ -32,7 +33,8 @@ func init() {
 	}
 	notifyDockBadge = func(text string) { notifyBadges = append(notifyBadges, text) }
 	notifyDockBounce = func() { notifyBounces++ }
-	notifyFocused = func() bool { return notifyFocusedOn }
+	notifyBeep = func() { notifyBeeps++ }
+	notifyFocused = func(*App) bool { return notifyFocusedOn }
 }
 
 // sentNotification is what notifySend would have shown.
@@ -47,13 +49,14 @@ var (
 	notifySent      []sentNotification
 	notifyBadges    []string
 	notifyBounces   int
+	notifyBeeps     int
 	notifyFocusedOn bool
 )
 
 // resetNotify clears the fakes and focuses the window; newHarness calls
 // it for every test.
 func resetNotify() {
-	notifySent, notifyBadges, notifyBounces, notifyFocusedOn = nil, nil, 0, true
+	notifySent, notifyBadges, notifyBounces, notifyBeeps, notifyFocusedOn = nil, nil, 0, 0, true
 }
 
 func TestMain(m *testing.M) {
@@ -121,8 +124,12 @@ func newMultiRootHarnessWithConfig(t *testing.T, root string, cfg *config.Config
 
 func newHarnessWithConfig(t *testing.T, root string, cfg *config.Config) *harness {
 	t.Helper()
+	if cfg.GitAutoFetch == nil {
+		cfg.SetGitAutoFetch(false)
+	}
 	h := &harness{t: t, q: make(chan func(), 1024), fc: &fakeClient{enc: lsp.UTF16}, host: &fakeHost{}}
 	h.a = newApp(cfg)
+	installLocalHistoryStore(t, h, localhistory.New(t.TempDir()))
 	t.Cleanup(func() { releaseStandalonePaths(h.a) })
 	h.a.hasWelcome = true
 	h.a.host = h.host
@@ -208,11 +215,21 @@ func (h *harness) feedbackContains(part string) bool {
 // feedbackError is the newest error the app reported, if any.
 func (h *harness) feedbackError() (string, bool) {
 	for i := len(h.feedback) - 1; i >= 0; i-- {
-		if h.feedback[i].err {
+		if h.feedback[i].kind == feedbackFailure {
 			return h.feedback[i].msg, true
 		}
 	}
 	return "", false
+}
+
+// feedbackKind is how the app recorded a message, and whether it did.
+func (h *harness) feedbackKind(msg string) (feedbackKind, bool) {
+	for i := len(h.feedback) - 1; i >= 0; i-- {
+		if h.feedback[i].msg == msg {
+			return h.feedback[i].kind, true
+		}
+	}
+	return feedbackSuccess, false
 }
 
 // clearFeedback forgets what the app reported, as a test step ends.
@@ -571,10 +588,13 @@ type fakeHost struct {
 	resize      func(width, height int)
 	appearance  func(string)
 	fontPopover func(anchor ui.Rect, terminal bool)
-	closed      int // CloseWindow calls
+	closed      int  // CloseWindow calls
+	focused     bool // this window has the keyboard
 }
 
 func (f *fakeHost) CloseWindow() { f.closed++ }
+
+func (f *fakeHost) Focused() bool { return f.focused }
 
 func (f *fakeHost) PickNewFile(root, name string) (string, error) {
 	if f.newFile == nil {

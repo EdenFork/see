@@ -223,10 +223,11 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 		return
 	}
 	if len(evs) > 0 {
-		a.refreshGit()
+		a.scheduleGitRefreshForWorkspaceEvents(root, evs)
 		a.invalidateHover()
 	}
 	dirs := map[string]bool{}
+	folderSettingsTouched := false
 	changes := map[*langserver.Server][]lsp.FileChange{}
 	restartSwift := false
 	notify := func(p string, kind lsp.FileChangeType) {
@@ -264,6 +265,9 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 		p, err := workspace.JoinRel(root, ev.Path)
 		if err != nil {
 			continue
+		}
+		if p == filepath.Join(root, ".vscode", "settings.json") {
+			folderSettingsTouched = true
 		}
 		switch ev.Op {
 		case mygo.FileHint:
@@ -323,8 +327,16 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 	if restartSwift && a.swiftServerActive() {
 		a.restartSwiftLSP()
 	}
+	if folderSettingsTouched {
+		// The project's own nesting rules changed: apply them again, to
+		// every directory listed and not only to the one that holds them.
+		a.reloadFolderSettings()
+	}
 	for dir := range dirs {
 		a.refreshDir(dir)
+	}
+	if folderSettingsTouched {
+		a.regroup()
 	}
 	if len(evs) > 0 {
 		a.quick.files, a.quick.err = nil, nil // Open Quickly lists them again when next opened

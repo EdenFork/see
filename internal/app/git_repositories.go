@@ -13,15 +13,11 @@ import (
 	"see/locales"
 )
 
-var (
-	icGitTag     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 4h8l10 10-7 7L3 10z"/><circle cx="7.5" cy="8" r="0.8"/></svg>`))
-	icGitRemote  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>`))
-	icGitCurrent = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4 10-10"/></svg>`))
-)
-
 type repositoryNavigator struct {
-	page                                                  int
+	open                                                  bool
+	historyWasOpen                                        bool
 	rootClosed, branchesClosed, tagsClosed, remotesClosed bool
+	worktreesClosed                                       bool
 	closedRemotes                                         map[string]bool
 	tag                                                   *gitTagDialog
 }
@@ -31,38 +27,48 @@ type gitTagDialog struct {
 	saving                           bool
 }
 
-func (a *App) gitNavigatorTabs(c *ui.Context) {
-	page := &a.git.repositoryView.page
-	ui.Row(c).FillWidth().Shrink(0).Padding(0, sidebarInset, 4, sidebarInset).Children(func() {
-		tabs := ui.TabsBase(c, page, 2)
-		tabs.List.FillWidth().Height(gitSidebarTabsHeight).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			for i, label := range []string{locales.GitRepositoryChanges(), locales.GitRepositories()} {
-				tab := tabs.Tab(i).Height(18).Padding(0, 5).Radius(3).Label(label)
-				active := i == *page
-				textColor := c.Theme().Text
-				if active {
-					textColor = ui.RGB(255, 255, 255)
-					tab.Background(c.Theme().Accent)
+// gitRepositoriesHeader folds the repository tree, as Changes and
+// History fold theirs.
+func (a *App) gitRepositoriesHeader(c *ui.Context) {
+	v := &a.git.repositoryView
+	a.gitFoldRow(c.Key(locales.GitRepositories()), gitFoldRowOptions{
+		level: 0, title: locales.GitRepositories(), count: -1, closed: !v.open, main: true,
+		toggle: func() {
+			v.open = !v.open
+			if v.open {
+				v.historyWasOpen = !a.git.historyClosed
+				a.git.historyClosed = true
+				if a.git.root != "" {
+					a.syncGitWorktrees()
 				}
-				tab.TextColor(textColor)
-				tab.Children(func() {
-					ui.Text(c, label).FontSize(gitSidebarGroupLabelSize).FontWeight(400).TextColor(textColor).
-						SingleLine().Ellipsis("…").MinWidth(0)
-				})
+				return
 			}
-		})
+			if v.historyWasOpen {
+				v.historyWasOpen = false
+				a.git.historyClosed = false
+				a.syncHistory()
+			}
+		},
 	})
+}
+
+func (a *App) gitRepositoriesSection(c *ui.Context) {
+	a.gitRepositoriesHeader(c)
+	if !a.git.repositoryView.open {
+		return
+	}
+	a.gitRepositories(c)
 }
 
 func (a *App) gitRepositories(c *ui.Context) {
 	v, repo := &a.git.repositoryView, a.git.repository
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(0, sidebarInset, 6, sidebarInset).Children(func() {
+		ui.Column(c).FillWidth().Padding(0, 0, 6, 0).Children(func() {
 			if a.gitRepositorySelectionEnabled() {
 				if !a.git.repositoriesLoaded {
-					ui.Text(c, locales.GitScanningRepositories()).FontSize(11).TextColor(colors(c).Muted).Padding(4, 8)
+					ui.Text(c, locales.GitScanningRepositories()).FontSize(11).TextColor(colors(c).Muted).Padding(4, sidebarInset+8, 0, sidebarInset)
 				} else if len(a.git.repositories) == 0 {
-					ui.Text(c, locales.GitNoRepositoriesFound()).FontSize(11).TextColor(colors(c).Muted).Padding(4, 8)
+					ui.Text(c, locales.GitNoRepositoriesFound()).FontSize(11).TextColor(colors(c).Muted).Padding(4, sidebarInset+8, 0, sidebarInset)
 				} else {
 					for _, root := range a.git.repositories {
 						a.gitRepositoryChoice(c, root)
@@ -70,26 +76,26 @@ func (a *App) gitRepositories(c *ui.Context) {
 				}
 				if a.git.root == "" {
 					if len(a.git.repositories) > 0 {
-						ui.Text(c, locales.GitSelectRepositoryToSeeChanges()).FontSize(11).TextColor(colors(c).Muted).Padding(4, 8)
+						ui.Text(c, locales.GitSelectRepositoryToSeeChanges()).FontSize(11).TextColor(colors(c).Muted).Padding(4, sidebarInset+8, 0, sidebarInset)
 					}
 					return
 				}
 			}
 			if a.git.root == "" {
-				ui.Text(c, locales.GitNoRepositoryFound()).FontSize(11).TextColor(colors(c).Muted).Padding(4, 8)
+				ui.Text(c, locales.GitNoRepositoryFound()).FontSize(11).TextColor(colors(c).Muted).Padding(4, sidebarInset+8, 0, sidebarInset)
 				return
 			}
-			repoDisclosure(c.Key("root"), 0, a.gitRepositoryLabel(a.git.root), icGit, v.rootClosed,
+			a.repoDisclosure(c.Key("root"), 0, a.gitRepositoryLabel(a.git.root), icons.Git, v.rootClosed,
 				func() { v.rootClosed = !v.rootClosed }, nil)
 			if v.rootClosed {
 				return
 			}
-			repoDisclosure(c.Key("branches"), 1, locales.GitRepositoryBranches(), icBranches, v.branchesClosed,
+			a.repoDisclosure(c.Key("branches"), 1, locales.GitRepositoryBranches(), icons.Branches, v.branchesClosed,
 				func() { v.branchesClosed = !v.branchesClosed }, nil)
 			if !v.branchesClosed {
 				for _, ref := range repo.Branches {
 					current := ref.Name == repo.Current
-					a.repositoryRef(c, 2, ref, icBranches, current, func(m *ui.Menu) {
+					a.repositoryRef(c, 1, ref, icons.Branches, current, func(m *ui.Menu) {
 						if m.Item(locales.GitSwitchToBranch()).Disabled(current || a.git.busy).Chosen() {
 							ctx, root := a.wsCtx, a.git.root
 							a.runBranchJob(locales.GitSwitchedToBranch(ref.Name), func() error {
@@ -104,19 +110,19 @@ func (a *App) gitRepositories(c *ui.Context) {
 					})
 				}
 				if len(repo.Branches) == 0 {
-					repoEmpty(c.Key("no-branches"), 2, locales.GitNoBranches())
+					repoEmpty(c.Key("no-branches"), 1, locales.GitNoBranches())
 				}
 			}
-			repoDisclosure(c.Key("tags"), 1, locales.GitRepositoryTags(), icGitTag, v.tagsClosed,
+			a.repoDisclosure(c.Key("tags"), 1, locales.GitRepositoryTags(), icons.GitTag, v.tagsClosed,
 				func() { v.tagsClosed = !v.tagsClosed }, func() {
 					label := locales.GitCreateTagAction()
-					if glyphButton(c, icAdd, label, label, false, a.git.busy || a.git.head == "").Clicked() {
+					if glyphButton(c, icons.Add, label, label, false, a.git.busy || a.git.head == "").Clicked() {
 						a.openCreateTag(a.git.head, a.git.branch)
 					}
 				})
 			if !v.tagsClosed {
 				for _, ref := range repo.Tags {
-					a.repositoryRef(c, 2, ref, icGitTag, false, func(m *ui.Menu) {
+					a.repositoryRef(c, 1, ref, icons.GitTag, false, func(m *ui.Menu) {
 						if m.Item(locales.GitDeleteTagAction()).Disabled(a.git.busy).Chosen() {
 							a.confirmDelete(locales.GitDeleteTagAction(), locales.GitDeleteTagQuestion(ref.Name), locales.GitDeletedTag(ref.Name),
 								func(ctx context.Context, root string) error { return git.DeleteTag(ctx, root, ref.Name) })
@@ -124,15 +130,16 @@ func (a *App) gitRepositories(c *ui.Context) {
 					})
 				}
 				if len(repo.Tags) == 0 {
-					repoEmpty(c.Key("no-tags"), 2, locales.GitNoTags())
+					repoEmpty(c.Key("no-tags"), 1, locales.GitNoTags())
 				}
 			}
-			repoDisclosure(c.Key("remotes"), 1, locales.GitRepositoryRemotes(), icGitRemote, v.remotesClosed,
+			a.gitWorktreesNavigator(c)
+			a.repoDisclosure(c.Key("remotes"), 1, locales.GitRepositoryRemotes(), icons.GitRemote, v.remotesClosed,
 				func() { v.remotesClosed = !v.remotesClosed }, nil)
 			if !v.remotesClosed {
 				for _, remote := range repo.Remotes {
 					closed := v.closedRemotes[remote.Name]
-					repoDisclosure(c.Key("remote:"+remote.Name), 2, remote.Name, icGitRemote, closed, func() {
+					a.repoDisclosure(c.Key("remote:"+remote.Name), 2, remote.Name, icons.GitRemote, closed, func() {
 						if v.closedRemotes == nil {
 							v.closedRemotes = make(map[string]bool)
 						}
@@ -140,7 +147,7 @@ func (a *App) gitRepositories(c *ui.Context) {
 					}, nil)
 					if !closed {
 						for _, ref := range remote.Branches {
-							a.repositoryRef(c, 3, ref, icBranches, false, func(m *ui.Menu) {
+							a.repositoryRef(c, 2, ref, icons.Branches, false, func(m *ui.Menu) {
 								if m.Item(locales.GitDeleteRemoteBranchAction()).Disabled(a.git.busy).Chosen() {
 									remoteName, branch := remote.Name, ref.Name
 									a.confirmDelete(locales.GitDeleteRemoteBranchAction(), locales.GitDeleteRemoteBranchQuestion(branch, remoteName), locales.GitDeletedRemoteBranch(branch, remoteName),
@@ -151,12 +158,12 @@ func (a *App) gitRepositories(c *ui.Context) {
 							})
 						}
 						if len(remote.Branches) == 0 {
-							repoEmpty(c.Key("empty:"+remote.Name), 3, locales.GitNoRemoteBranches())
+							repoEmpty(c.Key("empty:"+remote.Name), 2, locales.GitNoRemoteBranches())
 						}
 					}
 				}
 				if len(repo.Remotes) == 0 {
-					repoEmpty(c.Key("no-remotes"), 2, locales.GitNoRemotes())
+					repoEmpty(c.Key("no-remotes"), 1, locales.GitNoRemotes())
 				}
 			}
 		})
@@ -166,19 +173,21 @@ func (a *App) gitRepositories(c *ui.Context) {
 func (a *App) gitRepositoryChoice(c *ui.Context, root string) {
 	label := a.gitRepositoryLabel(root)
 	selected := root == a.git.root
-	row := ui.ButtonBase(c.Key("repository:"+root)).FillWidth().Height(gitSidebarRowHeight).Shrink(0).AlignItems(ui.Center).
-		Label(label).Tooltip(root).Gap(5).Radius(5).Padding(0, 6).KeepFocus().OnClick(func() { a.selectGitRepository(root) })
-	if selected {
-		row.Background(c.Theme().Accent.Alpha(0.12))
-	} else if row.Hovered() {
-		row.Background(colors(c).Pill)
-	}
-	row.Children(func() {
-		symbolIcon(c, icGit, 13, colors(c).Muted)
-		ui.Text(c, label).Grow(1).MinWidth(0).FontSize(12).SingleLine().Ellipsis("…")
+	gitInsetRow(c, sidebarInset, func() {
+		row := ui.ButtonBase(c.Key("repository:"+root)).FillWidth().Height(gitSidebarRowHeight).Shrink(0).AlignItems(ui.Center).
+			Label(label).Tooltip(root).Gap(5).Radius(5).Padding(0, 6).KeepFocus().OnClick(func() { a.selectGitRepository(root) })
 		if selected {
-			symbolIcon(c, icGitCurrent, 13, c.Theme().Accent)
+			row.Background(c.Theme().Accent.Alpha(0.12))
+		} else if row.Hovered() {
+			row.Background(colors(c).Pill)
 		}
+		row.Children(func() {
+			symbolIcon(c, icons.Git, 13, colors(c).Muted)
+			ui.Text(c, label).Grow(1).MinWidth(0).FontSize(12).SingleLine().Ellipsis("…")
+			if selected {
+				symbolIcon(c, icons.GitCurrent, 13, c.Theme().Accent)
+			}
+		})
 	})
 }
 
@@ -247,6 +256,7 @@ func (a *App) selectGitRepository(root string) {
 	a.git.autoFetching, a.git.syncing, a.git.stashing = false, "", false
 	a.git.resolvingPath, a.jumpDate = "", jumpToDate{}
 	a.git.root = root
+	a.resetGitWorktrees()
 	for _, d := range a.docs {
 		if d != nil {
 			a.clearGitBase(d)
@@ -269,8 +279,9 @@ func (a *App) selectGitRepository(root string) {
 	a.git.repositoryView.tag = nil
 	a.deleteConfirm = nil
 	a.git.history = gitHistory{all: history.all, seq: history.seq + 1, list: history.list, stale: true}
+	a.reconcileGitWorkingCopies()
 	if root != "" {
-		a.refreshGit()
+		a.refreshSelectedGit()
 	}
 }
 
@@ -288,54 +299,48 @@ func (a *App) closeGitRepositoryTabs() {
 	}
 }
 
-func repoDisclosure(c *ui.Context, depth float32, title string, icon *ui.SVG, closed bool, toggle func(), actions func()) {
-	ui.Row(c).FillWidth().Height(gitSidebarRowHeight).Shrink(0).AlignItems(ui.Center).Children(func() {
-		b := ui.ButtonBase(c).Grow(1).MinWidth(0).Height(gitSidebarRowHeight).Label(title).Expanded(!closed).AlignItems(ui.Center).Justify(ui.Start).
-			Padding(0, 4, 0, 4+depth*treeRowStep).Gap(5).Radius(5).KeepFocus().OnClick(toggle)
-		if b.Hovered() {
-			b.Background(colors(c).Pill)
-		}
-		b.Children(func() {
-			treeChevron(c, !closed)
-			symbolIcon(c, icon, 13, colors(c).Muted)
-			ui.Text(c, title).FontSize(12).Bold().SingleLine().Ellipsis("…").MinWidth(0)
-		})
-		if actions != nil {
-			actions()
-		}
+// repoDisclosure is a repository, or a group of its refs, as a head of
+// the Repositories section: one level deeper than its container, so it
+// folds inside it.
+func (a *App) repoDisclosure(c *ui.Context, level int, title string, icon *ui.SVG, closed bool, toggle func(), actions func()) {
+	a.gitFoldRow(c, gitFoldRowOptions{
+		level: level, title: title, count: -1, icon: icon, closed: closed, actions: actions, toggle: toggle,
 	})
 }
 
-func repoEmpty(c *ui.Context, depth float32, label string) {
-	ui.Text(c, label).Height(gitSidebarRowHeight).FontSize(12).TextColor(colors(c).Muted).Padding(2, 4, 0, 17+depth*12).SingleLine()
+func repoEmpty(c *ui.Context, level int, label string) {
+	ui.Text(c, label).Height(gitSidebarRowHeight).FontSize(12).TextColor(colors(c).Muted).
+		Padding(2, sidebarInset+8, 0, gitLeafInset(level)).SingleLine()
 }
 
-func (a *App) repositoryRef(c *ui.Context, depth float32, ref git.Ref, icon *ui.SVG, current bool, menu func(*ui.Menu)) {
+func (a *App) repositoryRef(c *ui.Context, level int, ref git.Ref, icon *ui.SVG, current bool, menu func(*ui.Menu)) {
 	color := c.Theme().Accent
 	label := ref.Name
 	if current {
 		label = locales.GitCurrentBranch(ref.Name)
 	}
-	row := ui.ButtonBase(c.Key(ref.FullName)).FillWidth().Height(gitSidebarRowHeight).Shrink(0).AlignItems(ui.Center).
-		Label(label).Tooltip(label).Gap(5).Radius(5).Padding(0, 6, 0, 17+depth*12).KeepFocus().
-		OnClick(func() {
-			if h := &a.git.history; !current && !h.all {
-				h.all, h.stale = true, true
-			}
-			a.revealLogRef(ref.FullName + "^{commit}")
-		})
-	if current || row.Hovered() {
-		row.Background(color.Alpha(0.12))
-	}
-	if menu != nil {
-		row.ContextMenu(menu)
-	}
-	row.Children(func() {
-		symbolIcon(c, icon, 13, color)
-		ui.Text(c, ref.Name).Grow(1).MinWidth(0).FontSize(12).SingleLine().Ellipsis("…")
-		if current {
-			symbolIcon(c, icGitCurrent, 13, color)
+	gitInsetRow(c, gitFoldRowInset(level), func() {
+		row := ui.ButtonBase(c.Key(ref.FullName)).FillWidth().Height(gitSidebarRowHeight).Shrink(0).AlignItems(ui.Center).
+			Label(label).Tooltip(label).Gap(5).Radius(5).Padding(0, 6, 0, 5).KeepFocus().
+			OnClick(func() {
+				if h := &a.git.history; !current && !h.all {
+					h.all, h.stale = true, true
+				}
+				a.revealLogRef(ref.FullName + "^{commit}")
+			})
+		if current || row.Hovered() {
+			row.Background(color.Alpha(0.12))
 		}
+		if menu != nil {
+			row.ContextMenu(menu)
+		}
+		row.Children(func() {
+			symbolIcon(c, icon, 13, color)
+			ui.Text(c, ref.Name).Grow(1).MinWidth(0).FontSize(12).SingleLine().Ellipsis("…")
+			if current {
+				symbolIcon(c, icons.GitCurrent, 13, color)
+			}
+		})
 	})
 }
 
@@ -416,6 +421,60 @@ func (a *App) submitTag(q *gitTagDialog) {
 				a.flash(locales.GitTagCreated(name))
 			}
 			a.refreshGit()
+		})
+	}()
+}
+
+// gitNavigatorEmpty is the Git navigator before a repository is known:
+// what it is doing, and, once looking found none, the offer to make the
+// workspace's folder one.
+func (a *App) gitNavigatorEmpty(c *ui.Context, msg string) {
+	ui.Column(c).Padding(12, 10).Gap(8).Children(func() {
+		ui.Text(c, msg).TextColor(colors(c).Muted).FontSize(12).Tooltip(a.git.err)
+		if !a.gitRepositoryMissing() {
+			return
+		}
+		ui.Button(c, locales.GitInitializeRepository()).FontSize(12).Height(26).Padding(2, 10).
+			Tooltip(a.root).Disabled(a.git.initializing).OnClick(a.initGitRepository)
+	})
+}
+
+// gitRepositoryMissing reports whether looking for the workspace's
+// repository finished without finding one. A workspace of several folders
+// offers each folder in the Repositories section instead, so only a
+// single-folder workspace gets the initializing button.
+func (a *App) gitRepositoryMissing() bool {
+	if a.git.root != "" || a.root == "" || a.wsCtx == nil || len(a.workspaceFolders) > 1 {
+		return false
+	}
+	if a.gitRepositorySelectionEnabled() {
+		return a.git.repositoriesLoaded && len(a.git.repositories) == 0
+	}
+	return !a.git.loading && a.git.err != ""
+}
+
+// initGitRepository makes the workspace's folder a repository, so a
+// project opened without version control gets it from the Git navigator
+// and its changes show there once discovery reads it.
+func (a *App) initGitRepository() {
+	if a.git.initializing || !a.gitRepositoryMissing() || a.wsCtx == nil {
+		return
+	}
+	a.git.initializing = true
+	ctx, root, gen := a.wsCtx, a.root, a.gen
+	go func() {
+		err := git.Init(ctx, root)
+		a.post.Post(func() {
+			if a.gen != gen {
+				return
+			}
+			a.git.initializing = false
+			if err != nil {
+				a.fail(locales.MsgGit() + err.Error())
+				return
+			}
+			a.flash(locales.GitInitializedRepository())
+			a.refreshGitDiscovery()
 		})
 	}()
 }

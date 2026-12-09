@@ -34,6 +34,16 @@ type Messages struct{ locale string }
 // source language.
 func In(locale string) Messages { return Messages{locale} }
 
+// SearchPreviewHint says "Sample files — try “settings”"
+// in the language the app shows.
+func SearchPreviewHint() string { return In(i18n.Locale()).SearchPreviewHint() }
+
+// SearchPreviewHint says "Sample files — try “settings”"
+// in the language of msgs.
+func (msgs Messages) SearchPreviewHint() string {
+	return Catalog.Format(msgs.locale, "searchPreviewHint", nil)
+}
+
 // SettingsApplication says "Application"
 // in the language the app shows.
 func SettingsApplication() string { return In(i18n.Locale()).SettingsApplication() }
@@ -72,6 +82,56 @@ func SettingsMaintenance() string { return In(i18n.Locale()).SettingsMaintenance
 // in the language of msgs.
 func (msgs Messages) SettingsMaintenance() string {
 	return Catalog.Format(msgs.locale, "settingsMaintenance", nil)
+}
+
+// SettingsSourceControl says "Source Control"
+// in the language the app shows.
+func SettingsSourceControl() string { return In(i18n.Locale()).SettingsSourceControl() }
+
+// SettingsSourceControl says "Source Control"
+// in the language of msgs.
+func (msgs Messages) SettingsSourceControl() string {
+	return Catalog.Format(msgs.locale, "settingsSourceControl", nil)
+}
+
+// ProductIconTheme says "Product Icon Theme"
+// in the language the app shows.
+func ProductIconTheme() string { return In(i18n.Locale()).ProductIconTheme() }
+
+// ProductIconTheme says "Product Icon Theme"
+// in the language of msgs.
+func (msgs Messages) ProductIconTheme() string {
+	return Catalog.Format(msgs.locale, "productIconTheme", nil)
+}
+
+// ProductIconThemeHint says "Icons in toolbars, sidebars, and controls."
+// in the language the app shows.
+func ProductIconThemeHint() string { return In(i18n.Locale()).ProductIconThemeHint() }
+
+// ProductIconThemeHint says "Icons in toolbars, sidebars, and controls."
+// in the language of msgs.
+func (msgs Messages) ProductIconThemeHint() string {
+	return Catalog.Format(msgs.locale, "productIconThemeHint", nil)
+}
+
+// FileIconTheme says "File Icon Theme"
+// in the language the app shows.
+func FileIconTheme() string { return In(i18n.Locale()).FileIconTheme() }
+
+// FileIconTheme says "File Icon Theme"
+// in the language of msgs.
+func (msgs Messages) FileIconTheme() string {
+	return Catalog.Format(msgs.locale, "fileIconTheme", nil)
+}
+
+// FileIconThemeHint says "Icons for files and folders."
+// in the language the app shows.
+func FileIconThemeHint() string { return In(i18n.Locale()).FileIconThemeHint() }
+
+// FileIconThemeHint says "Icons for files and folders."
+// in the language of msgs.
+func (msgs Messages) FileIconThemeHint() string {
+	return Catalog.Format(msgs.locale, "fileIconThemeHint", nil)
 }
 
 // WakaTimeRetry says "Tracking failed. Check the API key and network connection, then save to retry."
@@ -152,6 +212,56 @@ func WakaTimeSaveFailed() string { return In(i18n.Locale()).WakaTimeSaveFailed()
 // in the language of msgs.
 func (msgs Messages) WakaTimeSaveFailed() string {
 	return Catalog.Format(msgs.locale, "wakaTimeSaveFailed", nil)
+}
+
+// WakaTimeVerifying says "Verifying the key with WakaTime…"
+// in the language the app shows.
+func WakaTimeVerifying() string { return In(i18n.Locale()).WakaTimeVerifying() }
+
+// WakaTimeVerifying says "Verifying the key with WakaTime…"
+// in the language of msgs.
+func (msgs Messages) WakaTimeVerifying() string {
+	return Catalog.Format(msgs.locale, "wakaTimeVerifying", nil)
+}
+
+// WakaTimeInvalidKey says "WakaTime rejected this API key. Paste the key from wakatime.com/settings/api-key and save again."
+// in the language the app shows.
+func WakaTimeInvalidKey() string { return In(i18n.Locale()).WakaTimeInvalidKey() }
+
+// WakaTimeInvalidKey says "WakaTime rejected this API key. Paste the key from wakatime.com/settings/api-key and save again."
+// in the language of msgs.
+func (msgs Messages) WakaTimeInvalidKey() string {
+	return Catalog.Format(msgs.locale, "wakaTimeInvalidKey", nil)
+}
+
+// WakaTimeNetworkFailed says "Cannot reach WakaTime. The system proxy settings are used automatically; check the network or the proxy."
+// in the language the app shows.
+func WakaTimeNetworkFailed() string { return In(i18n.Locale()).WakaTimeNetworkFailed() }
+
+// WakaTimeNetworkFailed says "Cannot reach WakaTime. The system proxy settings are used automatically; check the network or the proxy."
+// in the language of msgs.
+func (msgs Messages) WakaTimeNetworkFailed() string {
+	return Catalog.Format(msgs.locale, "wakaTimeNetworkFailed", nil)
+}
+
+// WakaTimeServerFailed says "WakaTime is unreachable or failing on its side. Nothing is lost: the CLI retries with its offline queue."
+// in the language the app shows.
+func WakaTimeServerFailed() string { return In(i18n.Locale()).WakaTimeServerFailed() }
+
+// WakaTimeServerFailed says "WakaTime is unreachable or failing on its side. Nothing is lost: the CLI retries with its offline queue."
+// in the language of msgs.
+func (msgs Messages) WakaTimeServerFailed() string {
+	return Catalog.Format(msgs.locale, "wakaTimeServerFailed", nil)
+}
+
+// WakaTimeInstallFailed says "The WakaTime CLI could not be downloaded from GitHub. Check the network connection and save to retry."
+// in the language the app shows.
+func WakaTimeInstallFailed() string { return In(i18n.Locale()).WakaTimeInstallFailed() }
+
+// WakaTimeInstallFailed says "The WakaTime CLI could not be downloaded from GitHub. Check the network connection and save to retry."
+// in the language of msgs.
+func (msgs Messages) WakaTimeInstallFailed() string {
+	return Catalog.Format(msgs.locale, "wakaTimeInstallFailed", nil)
 }
 
 // PrDiffReplies says "Replies"
@@ -764,6 +874,28 @@ func AutoDiscoverGitRepositoriesDescription() string {
 // in the language of msgs.
 func (msgs Messages) AutoDiscoverGitRepositoriesDescription() string {
 	return Catalog.Format(msgs.locale, "autoDiscoverGitRepositoriesDescription", nil)
+}
+
+// AutoFetchGitRepositories says "Fetch Git remotes automatically"
+// in the language the app shows.
+func AutoFetchGitRepositories() string { return In(i18n.Locale()).AutoFetchGitRepositories() }
+
+// AutoFetchGitRepositories says "Fetch Git remotes automatically"
+// in the language of msgs.
+func (msgs Messages) AutoFetchGitRepositories() string {
+	return Catalog.Format(msgs.locale, "autoFetchGitRepositories", nil)
+}
+
+// AutoFetchGitRepositoriesDescription says "Check for incoming commits every two minutes in the background."
+// in the language the app shows.
+func AutoFetchGitRepositoriesDescription() string {
+	return In(i18n.Locale()).AutoFetchGitRepositoriesDescription()
+}
+
+// AutoFetchGitRepositoriesDescription says "Check for incoming commits every two minutes in the background."
+// in the language of msgs.
+func (msgs Messages) AutoFetchGitRepositoriesDescription() string {
+	return Catalog.Format(msgs.locale, "autoFetchGitRepositoriesDescription", nil)
 }
 
 // GitScanningRepositories says "Looking for Git repositories…"
@@ -2440,6 +2572,46 @@ func (msgs Messages) GitCommitMerge() string {
 	return Catalog.Format(msgs.locale, "gitCommitMerge", nil)
 }
 
+// GitCommitNoStaged says "There are no staged changes to commit. Stage all changes and commit them directly?"
+// in the language the app shows.
+func GitCommitNoStaged() string { return In(i18n.Locale()).GitCommitNoStaged() }
+
+// GitCommitNoStaged says "There are no staged changes to commit. Stage all changes and commit them directly?"
+// in the language of msgs.
+func (msgs Messages) GitCommitNoStaged() string {
+	return Catalog.Format(msgs.locale, "gitCommitNoStaged", nil)
+}
+
+// GitCommitEmpty says "There are no changes to commit. Create an empty commit?"
+// in the language the app shows.
+func GitCommitEmpty() string { return In(i18n.Locale()).GitCommitEmpty() }
+
+// GitCommitEmpty says "There are no changes to commit. Create an empty commit?"
+// in the language of msgs.
+func (msgs Messages) GitCommitEmpty() string {
+	return Catalog.Format(msgs.locale, "gitCommitEmpty", nil)
+}
+
+// GitCommitStageAll says "Stage All and Commit"
+// in the language the app shows.
+func GitCommitStageAll() string { return In(i18n.Locale()).GitCommitStageAll() }
+
+// GitCommitStageAll says "Stage All and Commit"
+// in the language of msgs.
+func (msgs Messages) GitCommitStageAll() string {
+	return Catalog.Format(msgs.locale, "gitCommitStageAll", nil)
+}
+
+// GitCommitEmptyYes says "Commit Empty"
+// in the language the app shows.
+func GitCommitEmptyYes() string { return In(i18n.Locale()).GitCommitEmptyYes() }
+
+// GitCommitEmptyYes says "Commit Empty"
+// in the language of msgs.
+func (msgs Messages) GitCommitEmptyYes() string {
+	return Catalog.Format(msgs.locale, "gitCommitEmptyYes", nil)
+}
+
 // GitConflictReading says "Reading conflicts…"
 // in the language the app shows.
 func GitConflictReading() string { return In(i18n.Locale()).GitConflictReading() }
@@ -3996,6 +4168,26 @@ func (msgs Messages) OutlineTitle() string {
 	return Catalog.Format(msgs.locale, "outlineTitle", nil)
 }
 
+// OutlineOptions says "Outline options"
+// in the language the app shows.
+func OutlineOptions() string { return In(i18n.Locale()).OutlineOptions() }
+
+// OutlineOptions says "Outline options"
+// in the language of msgs.
+func (msgs Messages) OutlineOptions() string {
+	return Catalog.Format(msgs.locale, "outlineOptions", nil)
+}
+
+// OutlineGroupByType says "Group by type"
+// in the language the app shows.
+func OutlineGroupByType() string { return In(i18n.Locale()).OutlineGroupByType() }
+
+// OutlineGroupByType says "Group by type"
+// in the language of msgs.
+func (msgs Messages) OutlineGroupByType() string {
+	return Catalog.Format(msgs.locale, "outlineGroupByType", nil)
+}
+
 // FilterSymbols says "Filter Symbols"
 // in the language the app shows.
 func FilterSymbols() string { return In(i18n.Locale()).FilterSymbols() }
@@ -4224,6 +4416,16 @@ func OutlineKindStruct() string { return In(i18n.Locale()).OutlineKindStruct() }
 // in the language of msgs.
 func (msgs Messages) OutlineKindStruct() string {
 	return Catalog.Format(msgs.locale, "outlineKindStruct", nil)
+}
+
+// OutlineKindType says "type"
+// in the language the app shows.
+func OutlineKindType() string { return In(i18n.Locale()).OutlineKindType() }
+
+// OutlineKindType says "type"
+// in the language of msgs.
+func (msgs Messages) OutlineKindType() string {
+	return Catalog.Format(msgs.locale, "outlineKindType", nil)
 }
 
 // OutlineKindTypeParameter says "type parameter"
@@ -4906,6 +5108,16 @@ func (msgs Messages) Editor() string {
 	return Catalog.Format(msgs.locale, "editor", nil)
 }
 
+// ToolbarMoreActions says "More Toolbar Actions"
+// in the language the app shows.
+func ToolbarMoreActions() string { return In(i18n.Locale()).ToolbarMoreActions() }
+
+// ToolbarMoreActions says "More Toolbar Actions"
+// in the language of msgs.
+func (msgs Messages) ToolbarMoreActions() string {
+	return Catalog.Format(msgs.locale, "toolbarMoreActions", nil)
+}
+
 // Terminal says "Terminal"
 // in the language the app shows.
 func Terminal() string { return In(i18n.Locale()).Terminal() }
@@ -5192,16 +5404,6 @@ func (msgs Messages) MsgCouldNotSaveFile() string {
 	return Catalog.Format(msgs.locale, "msgCouldNotSaveFile", nil)
 }
 
-// MsgSaved says "Saved "
-// in the language the app shows.
-func MsgSaved() string { return In(i18n.Locale()).MsgSaved() }
-
-// MsgSaved says "Saved "
-// in the language of msgs.
-func (msgs Messages) MsgSaved() string {
-	return Catalog.Format(msgs.locale, "msgSaved", nil)
-}
-
 // MsgCouldNotSave says "Could not save "
 // in the language the app shows.
 func MsgCouldNotSave() string { return In(i18n.Locale()).MsgCouldNotSave() }
@@ -5234,14 +5436,24 @@ func (msgs Messages) MsgTheFileChangedOnDiskReviewItBefore() string {
 	return Catalog.Format(msgs.locale, "msgTheFileChangedOnDiskReviewItBefore", nil)
 }
 
-// MsgCommittedStagedChanges says "Committed staged changes."
+// MsgCommitted says "Committed “{subject}”."
 // in the language the app shows.
-func MsgCommittedStagedChanges() string { return In(i18n.Locale()).MsgCommittedStagedChanges() }
+func MsgCommitted(subject string) string { return In(i18n.Locale()).MsgCommitted(subject) }
 
-// MsgCommittedStagedChanges says "Committed staged changes."
+// MsgCommitted says "Committed “{subject}”."
 // in the language of msgs.
-func (msgs Messages) MsgCommittedStagedChanges() string {
-	return Catalog.Format(msgs.locale, "msgCommittedStagedChanges", nil)
+func (msgs Messages) MsgCommitted(subject string) string {
+	return Catalog.Format(msgs.locale, "msgCommitted", map[string]any{"subject": subject})
+}
+
+// MsgGitBusyTryAgain says "Git is still working; try again in a moment."
+// in the language the app shows.
+func MsgGitBusyTryAgain() string { return In(i18n.Locale()).MsgGitBusyTryAgain() }
+
+// MsgGitBusyTryAgain says "Git is still working; try again in a moment."
+// in the language of msgs.
+func (msgs Messages) MsgGitBusyTryAgain() string {
+	return Catalog.Format(msgs.locale, "msgGitBusyTryAgain", nil)
 }
 
 // MsgSaveOrCloseTheFileSUnsavedEdits says "Save or close the file's unsaved edits before discarding its Git changes."
@@ -7824,6 +8036,26 @@ func (msgs Messages) MsgCollapseAllFolders() string {
 	return Catalog.Format(msgs.locale, "msgCollapseAllFolders", nil)
 }
 
+// MsgCollapseAllResults says "Collapse All Results"
+// in the language the app shows.
+func MsgCollapseAllResults() string { return In(i18n.Locale()).MsgCollapseAllResults() }
+
+// MsgCollapseAllResults says "Collapse All Results"
+// in the language of msgs.
+func (msgs Messages) MsgCollapseAllResults() string {
+	return Catalog.Format(msgs.locale, "msgCollapseAllResults", nil)
+}
+
+// MsgExpandAllResults says "Expand All Results"
+// in the language the app shows.
+func MsgExpandAllResults() string { return In(i18n.Locale()).MsgExpandAllResults() }
+
+// MsgExpandAllResults says "Expand All Results"
+// in the language of msgs.
+func (msgs Messages) MsgExpandAllResults() string {
+	return Catalog.Format(msgs.locale, "msgExpandAllResults", nil)
+}
+
 // MsgAllBranches says "All Branches"
 // in the language the app shows.
 func MsgAllBranches() string { return In(i18n.Locale()).MsgAllBranches() }
@@ -8150,16 +8382,6 @@ func (msgs Messages) MsgUnstage() string {
 	return Catalog.Format(msgs.locale, "msgUnstage", nil)
 }
 
-// MsgStageChangesToCommit says "Stage changes to commit"
-// in the language the app shows.
-func MsgStageChangesToCommit() string { return In(i18n.Locale()).MsgStageChangesToCommit() }
-
-// MsgStageChangesToCommit says "Stage changes to commit"
-// in the language of msgs.
-func (msgs Messages) MsgStageChangesToCommit() string {
-	return Catalog.Format(msgs.locale, "msgStageChangesToCommit", nil)
-}
-
 // MsgCommitDStagedChanges says "Commit {count, plural, one {# staged change} other {# staged changes}}"
 // in the language the app shows.
 func MsgCommitDStagedChanges(count int) string {
@@ -8230,6 +8452,56 @@ func MsgMarkdownSource() string { return In(i18n.Locale()).MsgMarkdownSource() }
 // in the language of msgs.
 func (msgs Messages) MsgMarkdownSource() string {
 	return Catalog.Format(msgs.locale, "msgMarkdownSource", nil)
+}
+
+// MsgShowMermaidSource says "Show Mermaid Source"
+// in the language the app shows.
+func MsgShowMermaidSource() string { return In(i18n.Locale()).MsgShowMermaidSource() }
+
+// MsgShowMermaidSource says "Show Mermaid Source"
+// in the language of msgs.
+func (msgs Messages) MsgShowMermaidSource() string {
+	return Catalog.Format(msgs.locale, "msgShowMermaidSource", nil)
+}
+
+// MsgMermaidPreview says "Mermaid Preview"
+// in the language the app shows.
+func MsgMermaidPreview() string { return In(i18n.Locale()).MsgMermaidPreview() }
+
+// MsgMermaidPreview says "Mermaid Preview"
+// in the language of msgs.
+func (msgs Messages) MsgMermaidPreview() string {
+	return Catalog.Format(msgs.locale, "msgMermaidPreview", nil)
+}
+
+// MsgMermaidSource says "Mermaid Source"
+// in the language the app shows.
+func MsgMermaidSource() string { return In(i18n.Locale()).MsgMermaidSource() }
+
+// MsgMermaidSource says "Mermaid Source"
+// in the language of msgs.
+func (msgs Messages) MsgMermaidSource() string {
+	return Catalog.Format(msgs.locale, "msgMermaidSource", nil)
+}
+
+// MsgRenderingMermaid says "Rendering Mermaid…"
+// in the language the app shows.
+func MsgRenderingMermaid() string { return In(i18n.Locale()).MsgRenderingMermaid() }
+
+// MsgRenderingMermaid says "Rendering Mermaid…"
+// in the language of msgs.
+func (msgs Messages) MsgRenderingMermaid() string {
+	return Catalog.Format(msgs.locale, "msgRenderingMermaid", nil)
+}
+
+// MsgCouldNotRenderMermaid says "Could not render Mermaid"
+// in the language the app shows.
+func MsgCouldNotRenderMermaid() string { return In(i18n.Locale()).MsgCouldNotRenderMermaid() }
+
+// MsgCouldNotRenderMermaid says "Could not render Mermaid"
+// in the language of msgs.
+func (msgs Messages) MsgCouldNotRenderMermaid() string {
+	return Catalog.Format(msgs.locale, "msgCouldNotRenderMermaid", nil)
 }
 
 // MsgSplitTerminal says "Split Terminal"
@@ -9220,6 +9492,46 @@ func (msgs Messages) MsgFileBytes() string {
 	return Catalog.Format(msgs.locale, "msgFileBytes", nil)
 }
 
+// MsgFileNesting says "File nesting"
+// in the language the app shows.
+func MsgFileNesting() string { return In(i18n.Locale()).MsgFileNesting() }
+
+// MsgFileNesting says "File nesting"
+// in the language of msgs.
+func (msgs Messages) MsgFileNesting() string {
+	return Catalog.Format(msgs.locale, "msgFileNesting", nil)
+}
+
+// MsgFileNestingHint says "Group a file's generated companions under it. Related nests only names derived from the parent's, Full adds each proj…"
+// in the language the app shows.
+func MsgFileNestingHint() string { return In(i18n.Locale()).MsgFileNestingHint() }
+
+// MsgFileNestingHint says "Group a file's generated companions under it. Related nests only names derived from the parent's, Full adds each proj…"
+// in the language of msgs.
+func (msgs Messages) MsgFileNestingHint() string {
+	return Catalog.Format(msgs.locale, "msgFileNestingHint", nil)
+}
+
+// MsgExpandNestedFiles says "Expand nested files"
+// in the language the app shows.
+func MsgExpandNestedFiles() string { return In(i18n.Locale()).MsgExpandNestedFiles() }
+
+// MsgExpandNestedFiles says "Expand nested files"
+// in the language of msgs.
+func (msgs Messages) MsgExpandNestedFiles() string {
+	return Catalog.Format(msgs.locale, "msgExpandNestedFiles", nil)
+}
+
+// MsgExpandNestedFilesHint says "Open a nest as it appears, so a nested file shows in the tree instead of behind a chevron. A project's explorer.fileN…"
+// in the language the app shows.
+func MsgExpandNestedFilesHint() string { return In(i18n.Locale()).MsgExpandNestedFilesHint() }
+
+// MsgExpandNestedFilesHint says "Open a nest as it appears, so a nested file shows in the tree instead of behind a chevron. A project's explorer.fileN…"
+// in the language of msgs.
+func (msgs Messages) MsgExpandNestedFilesHint() string {
+	return Catalog.Format(msgs.locale, "msgExpandNestedFilesHint", nil)
+}
+
 // MsgREADONLY says "READ ONLY"
 // in the language the app shows.
 func MsgREADONLY() string { return In(i18n.Locale()).MsgREADONLY() }
@@ -9742,6 +10054,26 @@ func (msgs Messages) MsgOpenFile2() string {
 	return Catalog.Format(msgs.locale, "msgOpenFile2", nil)
 }
 
+// MsgNestRelated says "Related"
+// in the language the app shows.
+func MsgNestRelated() string { return In(i18n.Locale()).MsgNestRelated() }
+
+// MsgNestRelated says "Related"
+// in the language of msgs.
+func (msgs Messages) MsgNestRelated() string {
+	return Catalog.Format(msgs.locale, "msgNestRelated", nil)
+}
+
+// MsgNestFull says "Full"
+// in the language the app shows.
+func MsgNestFull() string { return In(i18n.Locale()).MsgNestFull() }
+
+// MsgNestFull says "Full"
+// in the language of msgs.
+func (msgs Messages) MsgNestFull() string {
+	return Catalog.Format(msgs.locale, "msgNestFull", nil)
+}
+
 // MsgNewFile2 says "New File"
 // in the language the app shows.
 func MsgNewFile2() string { return In(i18n.Locale()).MsgNewFile2() }
@@ -9852,11 +10184,11 @@ func (msgs Messages) CommandSearchWorkspaceSymbols() string {
 	return Catalog.Format(msgs.locale, "commandSearchWorkspaceSymbols", nil)
 }
 
-// CommandOpenMarkdownPreview says "Open Markdown Preview"
+// CommandOpenMarkdownPreview says "Open Preview"
 // in the language the app shows.
 func CommandOpenMarkdownPreview() string { return In(i18n.Locale()).CommandOpenMarkdownPreview() }
 
-// CommandOpenMarkdownPreview says "Open Markdown Preview"
+// CommandOpenMarkdownPreview says "Open Preview"
 // in the language of msgs.
 func (msgs Messages) CommandOpenMarkdownPreview() string {
 	return Catalog.Format(msgs.locale, "commandOpenMarkdownPreview", nil)
@@ -11988,46 +12320,6 @@ func (msgs Messages) EditorContextCopyShare() string {
 	return Catalog.Format(msgs.locale, "editorContextCopyShare", nil)
 }
 
-// EditorContextCut says "Cut"
-// in the language the app shows.
-func EditorContextCut() string { return In(i18n.Locale()).EditorContextCut() }
-
-// EditorContextCut says "Cut"
-// in the language of msgs.
-func (msgs Messages) EditorContextCut() string {
-	return Catalog.Format(msgs.locale, "editorContextCut", nil)
-}
-
-// EditorContextCopy says "Copy"
-// in the language the app shows.
-func EditorContextCopy() string { return In(i18n.Locale()).EditorContextCopy() }
-
-// EditorContextCopy says "Copy"
-// in the language of msgs.
-func (msgs Messages) EditorContextCopy() string {
-	return Catalog.Format(msgs.locale, "editorContextCopy", nil)
-}
-
-// EditorContextPaste says "Paste"
-// in the language the app shows.
-func EditorContextPaste() string { return In(i18n.Locale()).EditorContextPaste() }
-
-// EditorContextPaste says "Paste"
-// in the language of msgs.
-func (msgs Messages) EditorContextPaste() string {
-	return Catalog.Format(msgs.locale, "editorContextPaste", nil)
-}
-
-// EditorContextToggleComment says "Toggle Comment"
-// in the language the app shows.
-func EditorContextToggleComment() string { return In(i18n.Locale()).EditorContextToggleComment() }
-
-// EditorContextToggleComment says "Toggle Comment"
-// in the language of msgs.
-func (msgs Messages) EditorContextToggleComment() string {
-	return Catalog.Format(msgs.locale, "editorContextToggleComment", nil)
-}
-
 // EditorContextCopyCodeReference says "Copy Code Reference"
 // in the language the app shows.
 func EditorContextCopyCodeReference() string {
@@ -12984,6 +13276,16 @@ func (msgs Messages) GitRepositoryTags() string {
 	return Catalog.Format(msgs.locale, "gitRepositoryTags", nil)
 }
 
+// GitRepositoryWorktrees says "Worktrees"
+// in the language the app shows.
+func GitRepositoryWorktrees() string { return In(i18n.Locale()).GitRepositoryWorktrees() }
+
+// GitRepositoryWorktrees says "Worktrees"
+// in the language of msgs.
+func (msgs Messages) GitRepositoryWorktrees() string {
+	return Catalog.Format(msgs.locale, "gitRepositoryWorktrees", nil)
+}
+
 // GitRepositoryRemotes says "Remotes"
 // in the language the app shows.
 func GitRepositoryRemotes() string { return In(i18n.Locale()).GitRepositoryRemotes() }
@@ -13012,6 +13314,146 @@ func GitNoTags() string { return In(i18n.Locale()).GitNoTags() }
 // in the language of msgs.
 func (msgs Messages) GitNoTags() string {
 	return Catalog.Format(msgs.locale, "gitNoTags", nil)
+}
+
+// GitNoWorktrees says "No worktrees"
+// in the language the app shows.
+func GitNoWorktrees() string { return In(i18n.Locale()).GitNoWorktrees() }
+
+// GitNoWorktrees says "No worktrees"
+// in the language of msgs.
+func (msgs Messages) GitNoWorktrees() string {
+	return Catalog.Format(msgs.locale, "gitNoWorktrees", nil)
+}
+
+// GitScanningWorktrees says "Reading worktrees…"
+// in the language the app shows.
+func GitScanningWorktrees() string { return In(i18n.Locale()).GitScanningWorktrees() }
+
+// GitScanningWorktrees says "Reading worktrees…"
+// in the language of msgs.
+func (msgs Messages) GitScanningWorktrees() string {
+	return Catalog.Format(msgs.locale, "gitScanningWorktrees", nil)
+}
+
+// GitWorktreeLocked says "Locked"
+// in the language the app shows.
+func GitWorktreeLocked() string { return In(i18n.Locale()).GitWorktreeLocked() }
+
+// GitWorktreeLocked says "Locked"
+// in the language of msgs.
+func (msgs Messages) GitWorktreeLocked() string {
+	return Catalog.Format(msgs.locale, "gitWorktreeLocked", nil)
+}
+
+// GitWorktreePrunable says "Missing"
+// in the language the app shows.
+func GitWorktreePrunable() string { return In(i18n.Locale()).GitWorktreePrunable() }
+
+// GitWorktreePrunable says "Missing"
+// in the language of msgs.
+func (msgs Messages) GitWorktreePrunable() string {
+	return Catalog.Format(msgs.locale, "gitWorktreePrunable", nil)
+}
+
+// GitWorktreeOpen says "Open Worktree"
+// in the language the app shows.
+func GitWorktreeOpen() string { return In(i18n.Locale()).GitWorktreeOpen() }
+
+// GitWorktreeOpen says "Open Worktree"
+// in the language of msgs.
+func (msgs Messages) GitWorktreeOpen() string {
+	return Catalog.Format(msgs.locale, "gitWorktreeOpen", nil)
+}
+
+// GitRefreshingChanges says "Reading changes…"
+// in the language the app shows.
+func GitRefreshingChanges() string { return In(i18n.Locale()).GitRefreshingChanges() }
+
+// GitRefreshingChanges says "Reading changes…"
+// in the language of msgs.
+func (msgs Messages) GitRefreshingChanges() string {
+	return Catalog.Format(msgs.locale, "gitRefreshingChanges", nil)
+}
+
+// GitWorktreeRemove says "Remove Worktree"
+// in the language the app shows.
+func GitWorktreeRemove() string { return In(i18n.Locale()).GitWorktreeRemove() }
+
+// GitWorktreeRemove says "Remove Worktree"
+// in the language of msgs.
+func (msgs Messages) GitWorktreeRemove() string {
+	return Catalog.Format(msgs.locale, "gitWorktreeRemove", nil)
+}
+
+// GitWorktreeRemoveQuestion says "Remove worktree “{worktree}”? Its folder is deleted; its branch stays."
+// in the language the app shows.
+func GitWorktreeRemoveQuestion(worktree string) string {
+	return In(i18n.Locale()).GitWorktreeRemoveQuestion(worktree)
+}
+
+// GitWorktreeRemoveQuestion says "Remove worktree “{worktree}”? Its folder is deleted; its branch stays."
+// in the language of msgs.
+func (msgs Messages) GitWorktreeRemoveQuestion(worktree string) string {
+	return Catalog.Format(msgs.locale, "gitWorktreeRemoveQuestion", map[string]any{"worktree": worktree})
+}
+
+// GitWorktreeRemoveMissingQuestion says "Forget worktree “{worktree}”? Its folder is already gone; its branch stays."
+// in the language the app shows.
+func GitWorktreeRemoveMissingQuestion(worktree string) string {
+	return In(i18n.Locale()).GitWorktreeRemoveMissingQuestion(worktree)
+}
+
+// GitWorktreeRemoveMissingQuestion says "Forget worktree “{worktree}”? Its folder is already gone; its branch stays."
+// in the language of msgs.
+func (msgs Messages) GitWorktreeRemoveMissingQuestion(worktree string) string {
+	return Catalog.Format(msgs.locale, "gitWorktreeRemoveMissingQuestion", map[string]any{"worktree": worktree})
+}
+
+// GitWorktreeRemoveDirtyQuestion says "“{worktree}” has modified or untracked files. Remove it and delete those files? Its branch stays."
+// in the language the app shows.
+func GitWorktreeRemoveDirtyQuestion(worktree string) string {
+	return In(i18n.Locale()).GitWorktreeRemoveDirtyQuestion(worktree)
+}
+
+// GitWorktreeRemoveDirtyQuestion says "“{worktree}” has modified or untracked files. Remove it and delete those files? Its branch stays."
+// in the language of msgs.
+func (msgs Messages) GitWorktreeRemoveDirtyQuestion(worktree string) string {
+	return Catalog.Format(msgs.locale, "gitWorktreeRemoveDirtyQuestion", map[string]any{"worktree": worktree})
+}
+
+// GitWorktreeRemoveLockedQuestion says "“{worktree}” is locked. Unlock and remove it? Its branch stays."
+// in the language the app shows.
+func GitWorktreeRemoveLockedQuestion(worktree string) string {
+	return In(i18n.Locale()).GitWorktreeRemoveLockedQuestion(worktree)
+}
+
+// GitWorktreeRemoveLockedQuestion says "“{worktree}” is locked. Unlock and remove it? Its branch stays."
+// in the language of msgs.
+func (msgs Messages) GitWorktreeRemoveLockedQuestion(worktree string) string {
+	return Catalog.Format(msgs.locale, "gitWorktreeRemoveLockedQuestion", map[string]any{"worktree": worktree})
+}
+
+// GitWorktreeRemoveAnyway says "Remove Anyway"
+// in the language the app shows.
+func GitWorktreeRemoveAnyway() string { return In(i18n.Locale()).GitWorktreeRemoveAnyway() }
+
+// GitWorktreeRemoveAnyway says "Remove Anyway"
+// in the language of msgs.
+func (msgs Messages) GitWorktreeRemoveAnyway() string {
+	return Catalog.Format(msgs.locale, "gitWorktreeRemoveAnyway", nil)
+}
+
+// GitWorktreeRemoved says "Removed worktree {worktree}."
+// in the language the app shows.
+func GitWorktreeRemoved(worktree string) string {
+	return In(i18n.Locale()).GitWorktreeRemoved(worktree)
+}
+
+// GitWorktreeRemoved says "Removed worktree {worktree}."
+// in the language of msgs.
+func (msgs Messages) GitWorktreeRemoved(worktree string) string {
+	return Catalog.Format(msgs.locale, "gitWorktreeRemoved", map[string]any{"worktree": worktree})
 }
 
 // GitNoRemotes says "No remotes"
@@ -13300,6 +13742,26 @@ func (msgs Messages) GitNoRepositoryFound() string {
 	return Catalog.Format(msgs.locale, "gitNoRepositoryFound", nil)
 }
 
+// GitInitializeRepository says "Initialize Git Repository"
+// in the language the app shows.
+func GitInitializeRepository() string { return In(i18n.Locale()).GitInitializeRepository() }
+
+// GitInitializeRepository says "Initialize Git Repository"
+// in the language of msgs.
+func (msgs Messages) GitInitializeRepository() string {
+	return Catalog.Format(msgs.locale, "gitInitializeRepository", nil)
+}
+
+// GitInitializedRepository says "Initialized a Git repository."
+// in the language the app shows.
+func GitInitializedRepository() string { return In(i18n.Locale()).GitInitializedRepository() }
+
+// GitInitializedRepository says "Initialized a Git repository."
+// in the language of msgs.
+func (msgs Messages) GitInitializedRepository() string {
+	return Catalog.Format(msgs.locale, "gitInitializedRepository", nil)
+}
+
 // GitStashedChanges says "Stashed changes."
 // in the language the app shows.
 func GitStashedChanges() string { return In(i18n.Locale()).GitStashedChanges() }
@@ -13372,6 +13834,26 @@ func BetaMultiRootWorkspacesDescription() string {
 // in the language of msgs.
 func (msgs Messages) BetaMultiRootWorkspacesDescription() string {
 	return Catalog.Format(msgs.locale, "betaMultiRootWorkspacesDescription", nil)
+}
+
+// BetaMermaidPreview says "Mermaid Preview"
+// in the language the app shows.
+func BetaMermaidPreview() string { return In(i18n.Locale()).BetaMermaidPreview() }
+
+// BetaMermaidPreview says "Mermaid Preview"
+// in the language of msgs.
+func (msgs Messages) BetaMermaidPreview() string {
+	return Catalog.Format(msgs.locale, "betaMermaidPreview", nil)
+}
+
+// BetaMermaidPreviewDescription says "Render Mermaid diagrams in a native interactive preview."
+// in the language the app shows.
+func BetaMermaidPreviewDescription() string { return In(i18n.Locale()).BetaMermaidPreviewDescription() }
+
+// BetaMermaidPreviewDescription says "Render Mermaid diagrams in a native interactive preview."
+// in the language of msgs.
+func (msgs Messages) BetaMermaidPreviewDescription() string {
+	return Catalog.Format(msgs.locale, "betaMermaidPreviewDescription", nil)
 }
 
 // BetaTerminalPanel says "New Terminal Panel"
@@ -13484,16 +13966,6 @@ func MsgServerCrashedRepeatedly() string { return In(i18n.Locale()).MsgServerCra
 // in the language of msgs.
 func (msgs Messages) MsgServerCrashedRepeatedly() string {
 	return Catalog.Format(msgs.locale, "msgServerCrashedRepeatedly", nil)
-}
-
-// ErrorBannerMore says "{count, plural, one { +# more} other { +# more}}"
-// in the language the app shows.
-func ErrorBannerMore(count int) string { return In(i18n.Locale()).ErrorBannerMore(count) }
-
-// ErrorBannerMore says "{count, plural, one { +# more} other { +# more}}"
-// in the language of msgs.
-func (msgs Messages) ErrorBannerMore(count int) string {
-	return Catalog.Format(msgs.locale, "errorBannerMore", map[string]any{"count": count})
 }
 
 // Review says "Review"

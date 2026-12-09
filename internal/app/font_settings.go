@@ -15,7 +15,7 @@ func (a *App) fontPreview(c *ui.Context, terminal bool) {
 	if family == "" {
 		family = "monospace"
 	}
-	ui.Column(c).FillWidth().Padding(12, 14).Gap(2).Radius(10).Background(colors(c).Card).Border(1, colors(c).Separator).Children(func() {
+	ui.Column(c).FillWidth().Padding(12, 14).Gap(2).Radius(10).Background(colors(c).SettingsCard).Border(1, colors(c).Separator).Children(func() {
 		if terminal {
 			ui.Text(c, "~/project $ go test ./...").Font(family).FontSize(float32(size)).SingleLine()
 			ui.Text(c, "ok    example/project    0.24s").Font(family).FontSize(float32(size)).TextColor(colors(c).Muted).SingleLine()
@@ -49,6 +49,9 @@ func (a *App) fontPopover(c *ui.Context, terminal bool) {
 	a.applyAppearance(c)
 	c.SetTheme(a.theme)
 	s := &a.settings
+	// The popover is a window of its own: a setting that fails to save
+	// while it is up reports here, as it would in the settings window.
+	a.feedbackView(c)
 	if c.Vibrancy() {
 		c.Root().Background(ui.Transparent)
 	} else {
@@ -111,9 +114,13 @@ func (a *App) fontOption(c *ui.Context, family, label string, selected, terminal
 	}
 	row.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).Grow(1).SingleLine().TextColor(rowText(selected, colors(c).Text))
+			col := colors(c).Text
 			if selected {
-				symbolIcon(c, icCheck, 12, rowText(true, colors(c).Text))
+				col = ui.RGB(255, 255, 255)
+			}
+			ui.Text(c, label).Grow(1).SingleLine().TextColor(col)
+			if selected {
+				symbolIcon(c, icons.Check, 12, col)
 			}
 		})
 	})

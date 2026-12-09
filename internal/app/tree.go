@@ -12,10 +12,11 @@ import (
 
 // treeRowStep is the indent each level adds in the project navigator and
 // the changes tree. treeArrowSize is the width every row keeps for its
-// disclosure arrow, whether or not it has one.
+// disclosure arrow, whether or not it has one; the other folds in the app
+// draw it at 9 to 10, so a row here reads as foldable too.
 const (
 	treeRowStep   = 12
-	treeArrowSize = 8
+	treeArrowSize = 9
 )
 
 // treeInset returns the leading inset of a tree row at depth.
@@ -24,13 +25,15 @@ func treeInset(base float32, depth int) float32 {
 }
 
 // treeChevron draws a tree row's disclosure arrow, turned toward the
-// content when open.
+// content when open, in the muted colour the app's other folds use: Dim is
+// what ignored files read in, and a control that hides files must not look
+// like one of them.
 func treeChevron(c *ui.Context, open bool) {
 	turn := float32(0)
 	if open {
 		turn = 90
 	}
-	symbolIcon(c, icChevron, treeArrowSize, colors(c).Dim).Rotate(turn)
+	symbolIcon(c, icons.Chevron, treeArrowSize, colors(c).Muted).Rotate(turn)
 }
 
 // treeArrowSpace keeps a leaf's arrow column empty, so that files and
@@ -64,7 +67,7 @@ func treeIcon(c *ui.Context, name string, dir, open bool, size float32) {
 // callers to decorate as their tree needs.
 func treeLabel(c *ui.Context, o treeLabelOptions) ui.Element {
 	if o.Project {
-		symbolIcon(c, icRelated, o.IconSize, colors(c).Muted)
+		symbolIcon(c, icons.Related, o.IconSize, colors(c).Muted)
 	} else {
 		treeIcon(c, o.Name, o.Dir, o.Open, o.IconSize)
 	}
@@ -161,4 +164,19 @@ func walkPathTree[T any](nodes []*pathTreeNode[T], closed func(path string) bool
 		}
 	}
 	walk(nodes, 0)
+}
+
+// outlinePrefix draws a tree row's indentation and disclosure arrow from
+// the app icon set, so file, find, outline and call trees share the
+// sidebar's fold chevron.
+func outlinePrefix(c *ui.Context, indent float32) func(ui.OutlineRow) {
+	return func(r ui.OutlineRow) {
+		if r.Depth > 0 {
+			ui.Box(c).Width(float32(r.Depth) * indent).Shrink(0)
+		}
+		arrow := r.Arrow().Size(c.Theme().Space(4), c.Theme().Space(4)).Shrink(0)
+		if r.Branch {
+			arrow.Children(func() { treeChevron(c, r.Open) })
+		}
+	}
 }

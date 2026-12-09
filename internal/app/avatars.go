@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -12,13 +13,19 @@ import (
 	"see/internal/git"
 )
 
-// Authors' pictures, read off the UI thread once per address and kept
-// for the app's life; initials show until one comes, and where there is
-// none.
+// Authors' pictures, read off the UI thread and kept; initials show
+// until one comes, and where there is none. A picture that came, or the
+// knowledge that there is none, is asked again only after a while, and
+// a failure — the network was down, or GitHub rate-limited the one URL
+// a noreply address has — a while sooner, so that opening the history
+// offline does not cost the session its avatars.
 
 type avatarEntry struct {
 	bitmap  *ui.Bitmap
 	loading bool
+	// retry is when the entry may be asked again: soon after a failure,
+	// much later after a picture or a certain none.
+	retry time.Time
 }
 
 var (
@@ -26,8 +33,31 @@ var (
 	avatarSlots  = make(chan struct{}, 4) // downloads at a time
 )
 
-// avatarFetch is avatar.Fetch in the app; tests take the network away.
-var avatarFetch = avatar.Fetch
+// avatarFetch is avatar.FetchValid in the app; tests take the network
+// away. avatarNow is the clock the retries live by, a test's too.
+var (
+	avatarFetch = fetchAvatarValid
+	avatarNow   = time.Now
+)
+
+func fetchAvatarValid(ctx context.Context, client *http.Client, dir string, urls []string) ([]byte, error) {
+	return avatar.FetchValid(ctx, client, dir, urls, validAvatarImage)
+}
+
+// validAvatarImage tells the cache a picture still decodes: one that no
+// longer does is dropped rather than read and rejected on every ask.
+func validAvatarImage(data []byte) bool {
+	_, err := bitmapOf(data)
+	return err == nil
+}
+
+// avatarRetryError is how long a failed read waits before it is tried
+// again; avatarRetryAfter is how long a picture, or the knowledge that
+// there is none, is kept before it is read again.
+const (
+	avatarRetryError = time.Minute
+	avatarRetryAfter = 24 * time.Hour
+)
 
 // avatarOf is the picture of email, or nil while it is read or when
 // there is none.
@@ -39,11 +69,16 @@ func (a *App) avatarOf(email string) *ui.Bitmap {
 	if a.avatars == nil {
 		a.avatars = map[string]*avatarEntry{}
 	}
-	if e := a.avatars[key]; e != nil {
+	e := a.avatars[key]
+	if e != nil && (e.loading || avatarNow().Before(e.retry)) {
 		return e.bitmap
 	}
-	e := &avatarEntry{loading: true}
-	a.avatars[key] = e
+	if e == nil {
+		e = &avatarEntry{}
+		a.avatars[key] = e
+	}
+	e.loading = true
+	e.retry = time.Time{}
 	urls := avatar.URLs(key, hostName(a.git.web) == "GitHub", 128)
 	go func() {
 		avatarSlots <- struct{}{}
@@ -53,13 +88,27 @@ func (a *App) avatarOf(email string) *ui.Bitmap {
 		data, err := avatarFetch(ctx, avatarClient, avatar.CacheDir(), urls)
 		var bmp *ui.Bitmap
 		if err == nil {
-			bmp, _ = ui.DecodeBitmap(data)
+			bmp, err = bitmapOf(data)
 		}
 		a.post.Post(func() {
 			e.loading, e.bitmap = false, bmp
+			if err != nil && !errors.Is(err, avatar.ErrNone) {
+				e.retry = avatarNow().Add(avatarRetryError)
+			} else {
+				e.retry = avatarNow().Add(avatarRetryAfter)
+			}
 		})
 	}()
 	return nil
+}
+
+// bitmapOf decodes the picture, or nothing for empty data, as a cached
+// none is written.
+func bitmapOf(data []byte) (*ui.Bitmap, error) {
+	if len(data) == 0 {
+		return nil, avatar.ErrNone
+	}
+	return ui.DecodeBitmap(data)
 }
 
 // personAvatar is the picture of someone, size DIPs across, as Peek's:
@@ -101,7 +150,7 @@ func (a *App) personLine(c *ui.Context, p git.Person, role, detail string) {
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		a.personAvatar(c, p.Name, p.Email, 24)
 		ui.Column(c).Grow(1).Shrink(1).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, p.Name).FontSize(13).Bold().SingleLine().Ellipsis("…")
 				if role != "" {
 					ui.Text(c, role).FontSize(11).TextColor(colors(c).Muted).Background(colors(c).Pill).Padding(0, 5).Radius(4).SingleLine()

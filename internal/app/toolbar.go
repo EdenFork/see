@@ -49,13 +49,24 @@ func (a *App) toolbar(c *ui.Context, sidebarWidth float32, vibrant bool) {
 	width := max(closedWidth, sidebarWidth+1)
 	windowWidth, _ := c.Size()
 	room := windowWidth - width - bar.Right - toolbarLeftPad - toolbarRightPad
-	projectRoom := a.toolbarProjectWidth(c)
-	allActions := room >= toolbarPairWidth+projectRoom+toolbarButtonWidth+toolbarActionsRoom+3*toolbarGap
-	directToggles := room >= toolbarPairWidth+projectRoom+4*toolbarButtonWidth+5*toolbarGap
-	projectIcon := room < projectRoom+2*toolbarButtonWidth+2*toolbarGap
-	quickLabel := room >= toolbarPairWidth+projectRoom+toolbarQuickWidth+toolbarActionsRoom+3*toolbarGap
+	titleRoom, actionsRoom := a.toolbarProjectWidth(c), float32(toolbarActionsRoom)
+	var document *doc
+	if a.root == "" {
+		actionsRoom -= toolbarButtonWidth + toolbarGap
+		if a.focus != nil {
+			document = a.docs[tabPath(a.focus.active)]
+			if document != nil {
+				nameWidth, _ := c.MeasureText(0, ui.Span{Text: document.name, Size: 12, Weight: 700})
+				titleRoom = min(nameWidth+16+4, 200)
+			}
+		}
+	}
+	allActions := room >= toolbarPairWidth+titleRoom+toolbarButtonWidth+actionsRoom+3*toolbarGap
+	directToggles := room >= toolbarPairWidth+titleRoom+4*toolbarButtonWidth+5*toolbarGap
+	projectIcon := a.root != "" && room < titleRoom+2*toolbarButtonWidth+2*toolbarGap
+	quickLabel := room >= toolbarPairWidth+titleRoom+toolbarQuickWidth+actionsRoom+3*toolbarGap
 	quickLeft := (room - toolbarQuickWidth) / 2
-	centerQuick := quickLeft >= max(toolbarActionsRoom+toolbarGap, toolbarPairWidth+projectRoom+2*toolbarGap)
+	centerQuick := quickLeft >= max(actionsRoom+toolbarGap, toolbarPairWidth+titleRoom+2*toolbarGap)
 	// The sidebar runs up to the window's top edge, as macOS 27's: the
 	// toolbar's hairline is under the content alone, and the sidebar's
 	// header joins the navigator bar below it without a line.
@@ -70,7 +81,7 @@ func (a *App) toolbar(c *ui.Context, sidebarWidth float32, vibrant bool) {
 			sidebarHeader.Background(colors(c).Toolbar).BorderWidth(0, 0, 1, 0).BorderColor(colors(c).Hairline)
 		}
 		sidebarHeader.Children(func() {
-			if a.root != "" && glassToolbarButton(c, icSidebar, locales.MsgNavigator(), commandLabel("navigator.toggle"), !a.sidebarOff).Clicked() {
+			if a.root != "" && glassToolbarButton(c, icons.Sidebar, locales.MsgNavigator(), commandLabel("navigator.toggle"), !a.sidebarOff).Clicked() {
 				a.sidebarOff = !a.sidebarOff
 			}
 		})
@@ -78,12 +89,12 @@ func (a *App) toolbar(c *ui.Context, sidebarWidth float32, vibrant bool) {
 			BorderWidth(0, 0, 1, 0).BorderColor(colors(c).Hairline).Children(func() {
 			if directToggles {
 				ui.Row(c.Key("history")).Height(32).Radius(16).Padding(0, 3).AlignItems(ui.Center).Shrink(0).Material(glass.Glass{}).Children(func() {
-					back := iconButtonWithState(c, icBack, locales.MsgBack(), locales.MsgBack(), false, len(a.hist.Back) == 0, 13)
+					back := iconButtonWithState(c, icons.Back, locales.MsgBack(), locales.MsgBack(), false, len(a.hist.Back) == 0, 13)
 					if back.Clicked() {
 						a.goBack()
 					}
 					ui.Box(c).Size(1, 16).Background(colors(c).Separator)
-					fwd := iconButtonWithState(c, icForward, locales.MsgForward(), locales.MsgForward(), false, len(a.hist.Forward) == 0, 13)
+					fwd := iconButtonWithState(c, icons.Forward, locales.MsgForward(), locales.MsgForward(), false, len(a.hist.Forward) == 0, 13)
 					if fwd.Clicked() {
 						a.goForward()
 					}
@@ -97,10 +108,18 @@ func (a *App) toolbar(c *ui.Context, sidebarWidth float32, vibrant bool) {
 				if projectIcon {
 					a.projectTitle(c, true)
 				} else {
-					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-						a.projectTitle(c, false)
-						a.branchButton(c)
-					})
+					if a.root != "" {
+						ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+							a.projectTitle(c, false)
+							a.branchButton(c)
+						})
+					} else if document != nil {
+						ui.Row(c.Key("document-title")).FillWidth().Height(20).Gap(4).AlignItems(ui.Center).ClipX().
+							Label(document.name).Tooltip(document.name).Children(func() {
+							fileIcon(c, document.name, 16)
+							ui.Text(c, document.name).FontSize(12).Bold().SingleLine().TruncateMiddle().MinWidth(0).Shrink(1)
+						})
+					}
 					a.activityView(c)
 				}
 			})
@@ -111,28 +130,30 @@ func (a *App) toolbar(c *ui.Context, sidebarWidth float32, vibrant bool) {
 			}
 			if allActions {
 				ui.Row(c.Key("splits")).Height(32).Radius(16).Padding(0, 3).AlignItems(ui.Center).Shrink(0).Material(glass.Glass{}).Children(func() {
-					if iconButton(c, icSplitH, commandLabel("editorGroup.splitRight"), commandLabel("editorGroup.addRight")+" ("+keyLabel("Cmd+", "D")+")", false).Clicked() {
+					if iconButton(c, icons.SplitH, commandLabel("editorGroup.splitRight"), commandLabel("editorGroup.addRight")+" ("+keyLabel("Cmd+", "D")+")", false).Clicked() {
 						a.splitActive(sideRight)
 					}
-					if iconButton(c, icSplitV, commandLabel("editorGroup.splitDown"), commandLabel("editorGroup.addBelow")+" ("+keyLabel("Cmd+Shift+", "D")+")", false).Clicked() {
+					if iconButton(c, icons.SplitV, commandLabel("editorGroup.splitDown"), commandLabel("editorGroup.addBelow")+" ("+keyLabel("Cmd+Shift+", "D")+")", false).Clicked() {
 						a.splitActive(sideBottom)
 					}
 				})
-				logOn := a.focus != nil && a.focus.active == gitLogTab && a.focus.diffs[gitLogTab] != nil
-				logButton := glassToolbarButton(c.Key("log"), icGit, locales.MsgShowLog(),
-					locales.MsgShowTheLogInATab()+" ("+keyLabel("Cmd+Shift+", "L")+")", logOn).Disabled(a.git.root == "")
-				if logButton.Clicked() {
-					a.openGitLog()
+				if a.root != "" {
+					logOn := a.focus != nil && a.focus.active == gitLogTab && a.focus.diffs[gitLogTab] != nil
+					logButton := glassToolbarButton(c.Key("log"), icons.Git, locales.MsgShowLog(),
+						locales.MsgShowTheLogInATab()+" ("+keyLabel("Cmd+Shift+", "L")+")", logOn).Disabled(a.git.root == "")
+					if logButton.Clicked() {
+						a.openGitLog()
+					}
 				}
 			}
 			if directToggles {
-				if glassToolbarButton(c.Key("terminal"), icPanel, locales.Terminal(), commandLabel("terminal.toggle")+" ("+keyLabel("Cmd+Shift+", "Y")+")", a.term.open).Clicked() {
+				if glassToolbarButton(c.Key("terminal"), icons.Panel, locales.Terminal(), commandLabel("terminal.toggle")+" ("+keyLabel("Cmd+Shift+", "Y")+")", a.term.open).Clicked() {
 					a.toggleTerminal()
 				}
-				inspectorButton := glassToolbarButton(c.Key("inspector"), icInspector, inspectorText("inspectorPane"), inspectorText("inspectorShowTip"), a.inspectorOpen())
+				inspectorButton := glassToolbarButton(c.Key("inspector"), icons.Inspector, inspectorText("inspectorPane"), inspectorText("inspectorShowTip"), a.inspectorOpen())
 				ui.DragOver[*navigatorDrag](inspectorButton)
 				if drag, ok := ui.Drop[*navigatorDrag](inspectorButton); ok {
-					a.moveNavigatorRight(drag.navigator)
+					a.queueNavigatorDrop(drag.navigator)
 				}
 				if inspectorButton.Clicked() {
 					a.toggleInspector()
@@ -149,6 +170,9 @@ func (a *App) toolbar(c *ui.Context, sidebarWidth float32, vibrant bool) {
 }
 
 func (a *App) toolbarProjectWidth(c *ui.Context) float32 {
+	if a.root == "" {
+		return 0
+	}
 	title, _ := c.MeasureText(0, ui.Span{Text: a.workspaceTitle(), Weight: 700})
 	width := title + 5 + 4 + 9 // project button padding, gap and chevron
 	if a.git.branch != "" {
@@ -170,7 +194,7 @@ func (a *App) quickButton(c *ui.Context, showLabel bool) ui.Element {
 	}
 	quick.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			symbolIcon(c, icSearch, 15, colors(c).Text)
+			symbolIcon(c, icons.SearchSolid, 15, colors(c).Text)
 			if showLabel {
 				ui.Text(c, locales.MsgOpenQuickly()).FontSize(12).SingleLine().Shrink(1)
 			}
@@ -186,12 +210,12 @@ func (a *App) toolbarMore(c *ui.Context, directToggles, projectIcon bool) {
 	label := toolbarMoreLabel()
 	button := ui.ButtonBase(c.Key("more")).Label(label).Tooltip(label).Size(toolbarButtonWidth, toolbarButtonWidth).
 		Radius(16).Center().Shrink(0).KeepFocus().Material(glass.Glass{Interactive: true})
-	button.Children(func() { symbolIcon(c, icEllipsis, 16, colors(c).Text) })
+	button.Children(func() { symbolIcon(c, icons.Ellipsis, 16, colors(c).Text) })
 	anchor := button.Bounds()
 	if !directToggles {
 		ui.DragOver[*navigatorDrag](button)
 		if drag, ok := ui.Drop[*navigatorDrag](button); ok {
-			a.moveNavigatorRight(drag.navigator)
+			a.queueNavigatorDrop(drag.navigator)
 		}
 	}
 	button.PopoverMenuButton(func(m *ui.Menu) {
@@ -216,7 +240,7 @@ func (a *App) toolbarMore(c *ui.Context, directToggles, projectIcon bool) {
 		if m.Item(commandLabel("editorGroup.splitDown")).Chosen() {
 			a.splitActive(sideBottom)
 		}
-		if m.Item(locales.MsgShowLog()).Disabled(a.git.root == "").Chosen() {
+		if a.root != "" && m.Item(locales.MsgShowLog()).Disabled(a.git.root == "").Chosen() {
 			a.openGitLog()
 		}
 		if !directToggles {
@@ -258,12 +282,12 @@ func (a *App) projectTitle(c *ui.Context, iconOnly bool) {
 	}
 	b.Children(func() {
 		if iconOnly {
-			symbolIcon(c, icFolder, 16, colors(c).Text)
+			symbolIcon(c, icons.Folder, 16, colors(c).Text)
 			return
 		}
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, a.workspaceTitle()).Bold().SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			symbolIcon(c, icChevron, 9, colors(c).Dim).Shrink(0)
+			symbolIcon(c, icons.Chevron, 9, colors(c).Dim).Shrink(0)
 		})
 	})
 }
@@ -361,19 +385,6 @@ func (a *App) modeSwitch(c *ui.Context) {
 
 // activeServer is the language server of the focused file: its state, the
 // error it failed with, its name, and how to retry it.
-// serverStatus shows the active file's language server once it is ready,
-// in the editor's status bar beside the line's commit. The toolbar keeps
-// only what is happening or what went wrong; being ready is a state to
-// look up, not activity.
-func (a *App) serverStatus(c *ui.Context) {
-	state, _, name, _ := a.activeServer()
-	if state != langserver.Ready {
-		return
-	}
-	ui.Box(c).Size(6, 1)
-	ui.Text(c, locales.MsgReady2()+name).FontSize(11).TextColor(colors(c).Muted).SingleLine()
-}
-
 func (a *App) activeServer() (state langserver.State, serverErr error, name string, retry func()) {
 	state, serverErr, name, retry = a.lspState, a.lspErr, "gopls", a.retryLSP
 	if a.focus == nil {
@@ -462,7 +473,7 @@ func (a *App) activityView(c *ui.Context) {
 			if stop.Hovered() {
 				stop.Background(colors(c).Pill)
 			}
-			stop.Children(func() { symbolIcon(c, icStop, 10, colors(c).Muted) })
+			stop.Children(func() { symbolIcon(c, icons.Stop, 10, colors(c).Muted) })
 			if stop.Clicked() {
 				a.stopGoTask()
 			}
@@ -483,7 +494,7 @@ func (a *App) activityView(c *ui.Context) {
 				if stop.Hovered() {
 					stop.Background(colors(c).Pill)
 				}
-				stop.Children(func() { symbolIcon(c, icStop, 10, colors(c).Muted) })
+				stop.Children(func() { symbolIcon(c, icons.Stop, 10, colors(c).Muted) })
 				if stop.Clicked() {
 					a.find.cancel()
 				}

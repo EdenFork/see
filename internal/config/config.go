@@ -25,6 +25,9 @@ var writeBackupFile = atomicfile.WriteFilePerm
 
 // Config is what the app remembers between runs.
 type Config struct {
+	ProductIconTheme string `json:"productIconTheme,omitempty"` // "see" (default) or "xcode"
+	FileIconTheme    string `json:"fileIconTheme,omitempty"`    // "pierre" (default) or "xcode"
+
 	HideInlineDiagnostics bool `json:"hideInlineDiagnostics,omitempty"`
 
 	HideWhitespaceChanges bool `json:"hideWhitespaceChanges,omitempty"`
@@ -33,9 +36,6 @@ type Config struct {
 	Recent               []string             `json:"recentWorkspaces,omitempty"`    // newest first
 	ReopenLast           bool                 `json:"reopenLastWorkspace,omitempty"` // else the welcome window shows at launch
 	SidebarWidth         float32              `json:"sidebarWidth,omitempty"`
-	QuickHelpInspector   bool                 `json:"quickHelpInspector,omitempty"` // the inspector beside the editors
-	QuickHelpWidth       float32              `json:"quickHelpWidth,omitempty"`     // its width; 0 is the default
-	InspectorTab         string               `json:"inspectorTab,omitempty"`       // its page: "quickhelp" (default), "file", "history", or "navigator"
 	Appearance           string               `json:"appearance,omitempty"`         // "light", "dark", or "" for the system's
 	Language             string               `json:"language,omitempty"`           // "system", or a language tag
 	Trusted              []string             `json:"trustedWorkspaces,omitempty"`
@@ -86,8 +86,11 @@ type Config struct {
 	DiffShowUnchanged    bool                 `json:"diffShowUnchanged,omitempty"` // unchanged lines shown rather than folded
 	GitStatus            bool                 `json:"gitStatus,omitempty"`
 	GitAutoDiscover      bool                 `json:"gitAutoDiscover,omitempty"`
+	GitAutoFetch         *bool                `json:"gitAutoFetch,omitempty"` // nil uses the default, on
 	HiddenNames          string               `json:"hiddenNames"`
 	HiddenNamePattern    string               `json:"hiddenNamePattern,omitempty"`
+	FileNesting          string               `json:"fileNesting,omitempty"` // "", "related", "full" or "off"; see filenesting.Mode
+	FileNestingExpand    *bool                `json:"fileNestingExpand,omitempty"` // nil uses the default, on
 	ConfirmClose         bool                 `json:"confirmClose,omitempty"`
 	KeepAwake            string               `json:"keepAwake,omitempty"`
 	AppIcon              string               `json:"appIcon,omitempty"`
@@ -98,6 +101,10 @@ type Config struct {
 	DockBadge            bool                 `json:"dockBadge,omitempty"`
 	BounceDock           bool                 `json:"bounceDock,omitempty"`
 	RemoteControl        bool                 `json:"remoteControl,omitempty"`
+	// HideDevPane hides the Dev pane a build made with the dev tag shows
+	// by default; a build without the tag has neither the pane nor this
+	// switch.
+	HideDevPane          bool                 `json:"hideDevPane,omitempty"`
 	Shortcuts            map[string]string    `json:"shortcuts,omitempty"`
 	PanelPct             float64              `json:"panelPercent,omitempty"`     // the editors' share over the bottom panel
 	TermFontSize         float64              `json:"terminalFontSize,omitempty"` // 12 when 0
@@ -373,6 +380,10 @@ func (c *Config) decode(data []byte) (betaChanged bool) {
 		}
 	}
 	for key, r := range raw {
+		switch key {
+		case "quickHelpInspector", "quickHelpWidth", "inspectorTab":
+			continue // retired global Inspector state
+		}
 		c.preserve(key, r)
 	}
 	return betaChanged
@@ -412,8 +423,10 @@ func validate(key string, v reflect.Value) string {
 	switch key {
 	case "appearance":
 		return in("light", "dark")
-	case "inspectorTab":
-		return in("quickhelp", "file", "history", "navigator")
+	case "productIconTheme":
+		return in("see", "xcode")
+	case "fileIconTheme":
+		return in("pierre", "xcode")
 	case "terminalCursor":
 		return in("block", "bar", "underline")
 	case "terminalRightClick":
@@ -536,6 +549,31 @@ func (c *Config) SetPath(p string) { c.path = p }
 
 // Path is where this configuration is saved.
 func (c *Config) Path() string { return c.path }
+
+// GitAutoFetchEnabled reports whether background fetches run. The zero
+// configuration means enabled; only an explicit false turns them off.
+func (c *Config) GitAutoFetchEnabled() bool {
+	return c.GitAutoFetch == nil || *c.GitAutoFetch
+}
+
+// FileNestingExpanded reports whether a nest opens as it appears. VS Code
+// opens them by default, and so does See: a nested file then shows in the
+// tree instead of behind a chevron.
+func (c *Config) FileNestingExpanded() bool {
+	return c.FileNestingExpand == nil || *c.FileNestingExpand
+}
+
+// SetFileNestingExpand records the user's choice to open nests or not.
+func (c *Config) SetFileNestingExpand(expanded bool) {
+	c.FileNestingExpand = new(bool)
+	*c.FileNestingExpand = expanded
+}
+
+// SetGitAutoFetch records the user's auto-fetch choice.
+func (c *Config) SetGitAutoFetch(enabled bool) {
+	c.GitAutoFetch = new(bool)
+	*c.GitAutoFetch = enabled
+}
 
 // SoftWrapForLanguage returns the language override or the global default.
 func (c *Config) SoftWrapForLanguage(language string) bool {

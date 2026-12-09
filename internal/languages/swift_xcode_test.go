@@ -151,18 +151,18 @@ func TestPrepareSourceKitCompilationDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFiles(t, root, map[string]string{
-		"build/DerivedData/Build/Intermediates.noindex/Arise.SwiftFileList":      appFile + "\n" + modelFile + "\n",
-		"build/DerivedData/Build/Intermediates.noindex/AriseTests.SwiftFileList": testFile + "\n",
+		"build/DerivedData/Build/Intermediates.noindex/Arise.SwiftFileList":      fmt.Sprintf("%q\n%q\n", appFile, modelFile),
+		"build/DerivedData/Build/Intermediates.noindex/AriseTests.SwiftFileList": fmt.Sprintf("%q\n", testFile),
 	})
 
 	// Older log built target Arise; newer log built target AriseTests only.
 	olderLog := filepath.Join(dd, "Logs", "Build", "older.xcactivitylog")
 	newerLog := filepath.Join(dd, "Logs", "Build", "newer.xcactivitylog")
 	writeGzipFile(t, olderLog, fmt.Sprintf(
-		"SLF0\r    builtin-SwiftDriver -- /usr/bin/swiftc -module-name Arise -DDEBUG -default-isolation\\=MainActor @%s -working-directory %s\r",
+		"SLF0\r    builtin-SwiftDriver -- /usr/bin/swiftc -module-name Arise -DDEBUG -default-isolation\\=MainActor @%q -working-directory %q\r",
 		appList, root))
 	writeGzipFile(t, newerLog, fmt.Sprintf(
-		"SLF0\r    builtin-SwiftDriver -- /usr/bin/swiftc -module-name AriseTests -DDEBUG @%s -working-directory %s\r",
+		"SLF0\r    builtin-SwiftDriver -- /usr/bin/swiftc -module-name AriseTests -DDEBUG @%q -working-directory %q\r",
 		testList, root))
 	oldTime := time.Now().Add(-10 * time.Minute)
 	newTime := time.Now().Add(-1 * time.Minute)

@@ -46,7 +46,8 @@ func Main() {
 		}
 		return
 	}
-	mygo.App.SetName("See")
+	name := appName()
+	mygo.App.SetName(name)
 	// One See at a time, as Xcode: `see` and a second launch hand their
 	// folder to the app that runs, which opens it (OnSecondInstance).
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -60,6 +61,7 @@ func Main() {
 	shellpath.Start()
 	mygo.Use(native.Plugin)
 	cfg := config.Load(config.Path())
+	applyIconThemes(cfg)
 	a := newApp(cfg)
 	if note := configLoadNote(cfg); note != "" {
 		// The configuration degraded: tell the user what was reset rather
@@ -127,10 +129,24 @@ func Main() {
 	mygo.App.WhenReady(func() {
 		a.version = mygo.App.Version()
 		a.wakaTime = &wakaTimeIntegration{editorVersion: a.version}
+		// A validation finishing off the UI thread redraws the windows so
+		// the settings pane shows the answer it waited for. The integration's
+		// goroutine cannot touch projects directly, so it hands the redraw to
+		// the main window's scheduler first; a post redraws its window, and
+		// the settings pane reads the integration when it rebuilds.
+		a.wakaTime.notify = func() {
+			a.post.Post(func() {
+				// On the UI thread now, where projects can be read; every
+				// project window redraws through its own scheduler.
+				for _, p := range projects {
+					p.app.post.Post(func() {})
+				}
+			})
+		}
 		a.wakaTime.configure(cfg.WakaTimeKey())
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Page:      mygo.PageOptions{DevTools: mygo.DevToolsDisabled},
-			Title:     "See",
+			Title:     name,
 			Width:     config.DefaultWindowWidth,
 			Height:    config.DefaultWindowHeight,
 			MinWidth:  480,
@@ -258,7 +274,7 @@ func Main() {
 			var childWin *mygo.Window
 			childWin = mygo.NewWindow(mygo.WindowOptions{
 				Page:  mygo.PageOptions{DevTools: mygo.DevToolsDisabled},
-				Title: "See", Width: width, Height: height, MinWidth: 480, MinHeight: 320,
+				Title: name, Width: width, Height: height, MinWidth: 480, MinHeight: 320,
 				TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: toolbarHeight,
 				TrafficLightPosition: &mygo.Point{X: 20, Y: (toolbarHeight - trafficLightSize) / 2},
 				Vibrancy:             mygo.VibrancySidebar, Content: ui.View(child.view),
@@ -690,7 +706,7 @@ func appearanceMenu(a *App) []*mygo.MenuItem {
 
 // appMenu is the app's menu, with Settings… as macOS apps have it.
 func appMenu(a *App) *mygo.MenuItem {
-	return &mygo.MenuItem{Label: "See", Submenu: []*mygo.MenuItem{
+	return &mygo.MenuItem{Label: appName(), Submenu: []*mygo.MenuItem{
 		{Role: mygo.RoleAbout},
 		updater.MenuItem(),
 		mygo.Separator(),

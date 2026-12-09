@@ -52,6 +52,9 @@ type group struct {
 	jumpSymbolListQuery     string
 	jumpSymbolListSelection int
 	jumpFilesDirect         bool
+	jumpBarTab              string
+	jumpPathMenu            bool
+	jumpSymbolPath          []jumpSegment
 	closing                 bool // its tabs are going away with the group
 	pointerAnchor           ui.Point
 	pointerInEditor         bool
@@ -75,14 +78,14 @@ type previewTransition struct {
 }
 
 // goTo is a place to show in a document: a position of the buffer, or
-// a server's, converted once the text is there, and how many bytes to
-// select from it.
+// a server's, converted once the text is there, and what to select from it.
 type goTo struct {
-	folds  []int
-	pos    *editor.Pos
-	lsp    *lsp.Position
-	enc    string
-	selLen int
+	folds   []int
+	pos     *editor.Pos
+	lsp     *lsp.Position
+	enc     string
+	selLen  int
+	endLine int // inclusive, 1-based; zero for no line range
 }
 
 func (g *group) has(path string) bool { return slices.Contains(g.order, path) }
@@ -684,7 +687,7 @@ func (a *App) closeTab(g *group, path string) {
 	}
 	a.releaseIfUnused(docPath)
 	if a.root == "" && len(a.docs) == 0 && !a.hasTabs() {
-		a.host.SetTitle("See")
+		a.host.SetTitle(appName())
 	}
 	if len(g.order) == 0 && len(a.groups()) > 1 {
 		a.removeGroup(g)

@@ -63,12 +63,13 @@ func commandsFor(goos string) []command {
 		}},
 		{"symbols.file", "Search File Symbols", "Alt+Cmd+", "O", ui.Alt | ui.Cmd, ui.KeyO, func(a *App) { a.openQuickPanel("@") }},
 		{"symbols.workspace", "Search Workspace Symbols", "Cmd+", "T", ui.Cmd, ui.KeyT, func(a *App) { a.openQuickPanel("#") }},
-		{"markdown.preview", "Open Markdown Preview", "Cmd+Shift+", "V", ui.Cmd | ui.Shift, ui.KeyV, func(a *App) { a.openMarkdownTab(a.focus) }},
+		{"markdown.preview", "Open Preview", "Cmd+Shift+", "V", ui.Cmd | ui.Shift, ui.KeyV, func(a *App) { a.openMarkdownTab(a.focus) }},
 		{"search.workspace", "Find in Workspace", "Cmd+Shift+", "F", ui.Cmd | ui.Shift, ui.KeyF, func(a *App) {
-			a.sidebarOff, a.navigator, a.find.focus = false, navFind, true
+			a.openFindNavigator()
 		}},
 		{"search.replaceWorkspace", "Replace in Workspace", "Cmd+Shift+", "H", ui.Cmd | ui.Shift, ui.KeyH, func(a *App) {
-			a.sidebarOff, a.navigator, a.find.focus, a.find.showReplace = false, navFind, true, true
+			a.openFindNavigator()
+			a.find.showReplace = true
 		}},
 		{"outline.show", "Show Outline", "", "", 0, 0, func(a *App) { a.sidebarOff, a.navigator = false, navOutline }},
 		{"bookmarks.show", "Show Bookmarks", "", "", 0, 0, func(a *App) { a.sidebarOff, a.navigator = false, navBookmarks }},
@@ -77,10 +78,10 @@ func commandsFor(goos string) []command {
 		{"jumpbar.groupFiles", "Show Group Files", groupFilesLabel, groupFilesKeyName, groupFilesMods, groupFilesKey, func(a *App) { a.focus.jumpFiles, a.focus.jumpFilesDirect = true, true }},
 		{"counterpart.next", "Next Counterpart", counterpartLabel, "↓", counterpartMods, ui.KeyDown, func(a *App) { a.switchCounterpart(1) }},
 		{"counterpart.previous", "Previous Counterpart", counterpartLabel, "↑", counterpartMods, ui.KeyUp, func(a *App) { a.switchCounterpart(-1) }},
-		{"git.show", "Show Git", "", "", 0, 0, func(a *App) { a.sidebarOff, a.navigator = false, navGit; a.refreshGit() }},
+		{"git.show", "Show Git", "", "", 0, 0, func(a *App) { a.sidebarOff, a.navigator = false, navGit; a.refreshGitForUser() }},
 		{"git.showHistory", "Git: Show History", "", "", 0, 0, func(a *App) {
 			a.sidebarOff, a.navigator, a.git.historyClosed = false, navGit, false
-			a.refreshGit()
+			a.refreshGitForUser()
 		}},
 		{"search.editResults", "Edit Search Results", "", "", 0, 0, func(a *App) { a.openSearchEdit() }},
 		{"git.reviewPullRequest", "Git: Review Pull Request", "", "", 0, 0, (*App).openPullRequestReview},

@@ -696,8 +696,13 @@ func TestGitCommitFooterStaysOutsideTreeScrollAndRetainsDraft(t *testing.T) {
 		}
 		return ui.AccessInfo{}, false
 	}
-	if _, ok := commitField(); ok {
-		t.Fatal("empty commit field shown without staged changes or a draft")
+	// The composer shows whatever the index holds, as VSCode's input
+	// does; with nothing staged and no draft its commit control is
+	// disabled.
+	if field, ok := commitField(); !ok {
+		t.Fatal("commit field hidden without staged changes or a draft")
+	} else if commitAction, ok := h.tt.AccessByRole(ui.RoleButton, locales.MsgCommit()); !ok || !commitAction.Disabled {
+		t.Fatalf("commit control enabled without a draft: %+v (%v), field %+v", commitAction, ok, field)
 	}
 	if err := h.tt.Click("Stage All Changes"); err != nil {
 		t.Fatal(err)
@@ -708,8 +713,11 @@ func TestGitCommitFooterStaysOutsideTreeScrollAndRetainsDraft(t *testing.T) {
 	commitAction, actionOK := h.tt.AccessByRole(ui.RoleButton, locales.MsgCommit())
 	fieldCenter := commit.Bounds.Y + commit.Bounds.H/2
 	actionCenter := commitAction.Bounds.Y + commitAction.Bounds.H/2
+	// The commit control anchors at the pill's bottom row, where it
+	// stays as the message grows: near the one line's center, never
+	// above it.
 	if !fileOK || !commitOK || commit.Bounds.Y <= file.Y || !actionOK || commitAction.Bounds.W != 22 || commitAction.Bounds.H != 22 ||
-		actionCenter < fieldCenter-1 || actionCenter > fieldCenter+1 {
+		actionCenter < fieldCenter-4 || actionCenter > fieldCenter+4 {
 		t.Fatalf("commit footer or inline action is not visible after staging: file %v (%v), commit %v (%v), action %v (%v), texts %q", file, fileOK, commit, commitOK, commitAction, actionOK, h.tt.Texts())
 	}
 	if err := h.tt.Click(locales.MsgCommitMessage()); err != nil {
@@ -792,7 +800,7 @@ func TestGitConflictHidesFooterUntilResolvedWithStashAndHistory(t *testing.T) {
 			conflictStatus, statusOK = access, true
 		case access.Role == ui.RoleScroll && access.Bounds.H > 100 && !treeScrollOK:
 			treeScroll, treeScrollOK = access, true
-		case access.Role == ui.RoleSplitter && access.Bounds.W > 100 && access.Bounds.H <= 2:
+		case access.Role == ui.RoleSplitter && access.Bounds.W > 100 && access.Bounds.H <= 6:
 			historyDivider, dividerOK = access, true
 		}
 	}
@@ -859,7 +867,7 @@ func TestGitConflictHidesFooterUntilResolvedWithStashAndHistory(t *testing.T) {
 func gitSidebarDivider(t *testing.T, h *harness) ui.AccessInfo {
 	t.Helper()
 	for _, access := range h.tt.AccessAll() {
-		if access.Role == ui.RoleSplitter && access.Bounds.W <= 2 && access.Bounds.H > 10 {
+		if access.Role == ui.RoleSplitter && access.Bounds.W <= 6 && access.Bounds.H > 10 {
 			return access
 		}
 	}
@@ -894,7 +902,8 @@ func TestGitSidebarMinimumDuringDrag(t *testing.T) {
 	divider = gitSidebarDivider(t, h)
 	field, fieldOK = h.tt.AccessByRole(ui.RoleTextField, locales.MsgCommitMessage())
 	button, buttonOK = h.tt.AccessByRole(ui.RoleButton, locales.MsgCommit())
-	if divider.Bounds.X < minWidth-1 || h.a.sidebarW < minWidth || !fieldOK || field.Bounds.W < 100 || field.Offscreen || !buttonOK || button.Disabled || button.Bounds.W != 22 || button.Bounds.H != 22 || button.Offscreen {
+	dividerCenter := divider.Bounds.X + divider.Bounds.W/2
+	if dividerCenter < minWidth-1 || h.a.sidebarW < minWidth || !fieldOK || field.Bounds.W < 100 || field.Offscreen || !buttonOK || button.Disabled || button.Bounds.W != 22 || button.Bounds.H != 22 || button.Offscreen {
 		t.Fatalf("Git sidebar became unusable during an active left drag: divider %v, saved width %v, field %+v (%v), Commit %+v (%v)", divider.Bounds, h.a.sidebarW, field, fieldOK, button, buttonOK)
 	}
 	h.tt.Release(targetX, y)
@@ -915,14 +924,16 @@ func TestGitSidebarMinimumFromNarrowSavedWidthIsGitOnly(t *testing.T) {
 	h.tt.Advance(300 * time.Millisecond)
 	h.tt.Frame()
 	gitDivider := gitSidebarDivider(t, h)
-	if gitDivider.Bounds.X < minWidth-1 || h.a.sidebarW != savedWidth || h.a.cfg.SidebarWidth != savedWidth {
+	gitDividerCenter := gitDivider.Bounds.X + gitDivider.Bounds.W/2
+	if gitDividerCenter < minWidth-1 || h.a.sidebarW != savedWidth || h.a.cfg.SidebarWidth != savedWidth {
 		t.Fatalf("narrow startup width was not limited to Git display: divider %v, stored width %v, config width %v", gitDivider.Bounds, h.a.sidebarW, h.a.cfg.SidebarWidth)
 	}
 
 	h.a.navigator = navFiles
 	h.tt.Frame()
 	filesDivider := gitSidebarDivider(t, h)
-	if filesDivider.Bounds.X < savedWidth-1 || filesDivider.Bounds.X > savedWidth+1 {
+	filesDividerCenter := filesDivider.Bounds.X + filesDivider.Bounds.W/2
+	if filesDividerCenter < savedWidth-1 || filesDividerCenter > savedWidth+1 {
 		t.Fatalf("non-Git navigator lost its saved sidebar width: divider %v, saved width %v", filesDivider.Bounds, savedWidth)
 	}
 }
@@ -1046,7 +1057,7 @@ func TestGitConflictSplitDoesNotChangeSavedGitSplit(t *testing.T) {
 	var divider ui.AccessInfo
 	best := float32(1000)
 	for _, access := range h.tt.AccessAll() {
-		if access.Role != ui.RoleSplitter || access.Bounds.H > 3 {
+		if access.Role != ui.RoleSplitter || access.Bounds.H > 6 {
 			continue
 		}
 		distance := history.Y - (access.Bounds.Y + access.Bounds.H)
@@ -1189,13 +1200,21 @@ func TestGitAutoFetchUpdatesNavigatorTitleAndLog(t *testing.T) {
 	gitRun(t, other, "commit", "-qm", "incoming work")
 	gitRun(t, other, "push", "-q", "origin", "main")
 
+	watches := installControlledWatches(t)
 	h := newHarness(t, root)
 	t.Cleanup(h.a.wsCancel)
 	h.a.navigator = navGit
 	h.a.fail("an unacknowledged error")
-	h.a.git.autoFetch = true
-	h.readGit() // the same status refresh used by the periodic poll
+	h.a.cfg.SetGitAutoFetch(true)
+	h.readGit() // starts the auto-fetch; its refs event owns the next read
 	h.clearFeedback()
+	h.settle(func() bool { return !h.a.git.busy && !h.a.git.lastFetch.IsZero() })
+	watch := watches.at(filepath.Join(root, ".git"))
+	if watch == nil {
+		t.Fatal("no metadata watch")
+	}
+	watch.events <- []mygo.FileEvent{{Op: mygo.FileWrite, Path: "refs/remotes/origin/main"}}
+	h.settle(func() bool { return !h.a.git.loading && h.a.git.behind == 1 })
 	h.settle(func() bool { return !h.a.git.history.loading && !h.a.git.history.stale })
 	if h.a.git.behind != 1 || !h.tt.HasText("↓1") || !h.tt.HasText("incoming work") || !h.tt.HasText("↓") {
 		t.Fatalf("incoming state: behind=%d, UI=%q", h.a.git.behind, h.tt.Texts())
@@ -1225,6 +1244,8 @@ func TestGitAutoFetchUpdatesNavigatorTitleAndLog(t *testing.T) {
 	}
 	h.a.git.lastFetch = time.Now().Add(-gitFetchInterval)
 	h.readGit()
+	watch.events <- []mygo.FileEvent{{Op: mygo.FileWrite, Path: "refs/remotes/origin/main"}}
+	h.settle(func() bool { return !h.a.git.loading && h.a.git.behind == 2 })
 	h.settle(func() bool { return !h.a.git.history.loading && !h.a.git.history.stale })
 	if h.a.git.behind != 2 || !h.tt.HasText("↓2") || !h.tt.HasText("later work") {
 		t.Fatalf("periodic fetch: behind=%d, UI=%q", h.a.git.behind, h.tt.Texts())
@@ -1233,6 +1254,8 @@ func TestGitAutoFetchUpdatesNavigatorTitleAndLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle(func() bool { return !h.a.git.busy && !h.a.git.loading })
+	watch.events <- []mygo.FileEvent{{Op: mygo.FileWrite, Path: "HEAD"}}
+	h.settle(func() bool { return !h.a.git.loading && h.a.git.behind == 0 })
 	h.settle(func() bool { return !h.a.git.history.loading && !h.a.git.history.stale })
 	if h.a.git.behind != 0 || len(h.a.git.history.incoming) != 0 || h.tt.HasText("↓2") {
 		t.Fatalf("pull left incoming state: %+v", h.a.git.history.incoming)
@@ -1280,11 +1303,32 @@ func TestExternalGitRefsRefreshHistoryWithoutMovingHead(t *testing.T) {
 	}
 }
 
+func TestGitAutoFetchWithoutRefChangesSkipsStatusRefresh(t *testing.T) {
+	root := gitRepo(t, map[string]string{"a.go": "package a\n"})
+	bare := t.TempDir()
+	gitRun(t, bare, "init", "-q", "--bare")
+	gitRun(t, root, "remote", "add", "origin", bare)
+	gitRun(t, root, "push", "-qu", "origin", "main")
+	h := newHarness(t, root)
+	t.Cleanup(h.a.wsCancel)
+	h.a.cfg.SetGitAutoFetch(true)
+	h.readGit()
+	h.settle(func() bool { return !h.a.git.busy && !h.a.git.loading })
+	before := h.a.git.refreshSeq
+
+	h.a.git.lastFetch = time.Now().Add(-gitFetchInterval)
+	h.a.maybeFetchGit(time.Now())
+	h.settle(func() bool { return !h.a.git.busy && !h.a.git.loading })
+	if h.a.git.refreshSeq != before {
+		t.Fatal("unchanged fetch refreshed repository status")
+	}
+}
+
 func TestGitAutoFetchFailureRetriesAndDiscoversRemotes(t *testing.T) {
 	root := gitRepo(t, map[string]string{"a.go": "package a\n"})
 	h := newHarness(t, root)
 	t.Cleanup(h.a.wsCancel)
-	h.a.git.autoFetch = true
+	h.a.cfg.SetGitAutoFetch(true)
 	h.readGit()
 	if !h.a.git.lastFetch.IsZero() {
 		t.Fatal("fetched a repository without remotes")
@@ -1327,7 +1371,7 @@ func TestGitAutoFetchStandsDownOffline(t *testing.T) {
 	gitRun(t, root, "remote", "add", "origin", "https://127.0.0.1:1/r.git")
 	h := newHarness(t, root)
 	t.Cleanup(h.a.wsCancel)
-	h.a.git.autoFetch = true
+	h.a.cfg.SetGitAutoFetch(true)
 	h.readGit()
 	if !h.a.git.offline || h.a.git.fetchFailures != 0 {
 		t.Fatalf("unreachable remote: offline %v, failures %d", h.a.git.offline, h.a.git.fetchFailures)

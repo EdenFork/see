@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -58,11 +59,36 @@ func TestNavigatorBarSegmentsScrollSideways(t *testing.T) {
 	}
 }
 
+func TestActiveNavigatorDropIntoRightSidebarWaitsForTheNextBuild(t *testing.T) {
+	h := newHarness(t, writeTree(t, map[string]string{"file.txt": "file\n"}))
+	h.a.cfg.Trust(h.a.root)
+	h.open("file.txt")
+	h.a.inspector.layout.Open = true
+	h.tt.Frame()
+
+	source, ok := h.tt.AccessByRole(ui.RoleRadio, locales.MsgProjectNavigator())
+	if !ok {
+		t.Fatalf("project navigator segment is missing: %v", h.tt.AccessAll())
+	}
+	target, ok := h.tt.Find(inspectorText("inspectorEmpty"))
+	if !ok {
+		t.Fatalf("right sidebar drop target is missing: %q", h.tt.Texts())
+	}
+	h.tt.Press(source.Bounds.X+source.Bounds.W/2, source.Bounds.Y+source.Bounds.H/2)
+	h.tt.Move(target.X+target.W/2, target.Y+target.H/2)
+	h.tt.Release(target.X+target.W/2, target.Y+target.H/2)
+	h.tt.Frame()
+
+	if h.a.rightNavigator != navFiles || h.a.navigator == navFiles {
+		t.Fatalf("active navigator move left=%d right=%d", h.a.navigator, h.a.rightNavigator)
+	}
+}
+
 func TestNavigatorViewCanMoveToRightSidebar(t *testing.T) {
 	h := newHarness(t, writeTree(t, map[string]string{"file.txt": "file\n"}))
 	h.a.cfg.Trust(h.a.root)
 	h.open("file.txt")
-	h.a.cfg.QuickHelpInspector = true
+	h.a.inspector.layout.Open = true
 	h.tt.Frame()
 
 	source, ok := h.tt.AccessByRole(ui.RoleRadio, outlineText("outlineTitle"))
@@ -93,7 +119,7 @@ func TestMovedNavigatorIsAnInspectorTab(t *testing.T) {
 	h := newHarness(t, writeTree(t, map[string]string{"file.txt": "file\n"}))
 	h.a.cfg.Trust(h.a.root)
 	h.open("file.txt")
-	h.a.cfg.QuickHelpInspector = true
+	h.a.inspector.layout.Open = true
 	h.tt.Frame()
 
 	source, ok := h.tt.AccessByRole(ui.RoleRadio, outlineText("outlineTitle"))
@@ -109,8 +135,8 @@ func TestMovedNavigatorIsAnInspectorTab(t *testing.T) {
 	h.tt.Release(target.X+target.W/2, target.Y+target.H/2)
 	h.tt.Frame()
 
-	if h.a.cfg.InspectorTab != inspectorNavigatorTab {
-		t.Fatalf("dropped navigator did not become the selected inspector tab: %q", h.a.cfg.InspectorTab)
+	if got := h.a.inspectorTab(); got != inspectorNavigatorTab {
+		t.Fatalf("dropped navigator did not become the selected inspector tab: %q", got)
 	}
 	for _, name := range []string{inspectorText("inspectorFileTip"), inspectorText("inspectorHistoryTip"), inspectorText("inspectorQuickHelpTip")} {
 		if _, ok := h.tt.AccessByRole(ui.RoleRadio, name); !ok {
@@ -145,8 +171,8 @@ func TestMovedNavigatorIsAnInspectorTab(t *testing.T) {
 	}
 	h.tt.ClickAt(quick.Bounds.X+quick.Bounds.W/2, quick.Bounds.Y+quick.Bounds.H/2)
 	h.tt.Frame()
-	if h.a.cfg.InspectorTab != "quickhelp" {
-		t.Fatalf("clicking Quick Help selected %q", h.a.cfg.InspectorTab)
+	if got := h.a.inspectorTab(); got != "quickhelp" {
+		t.Fatalf("clicking Quick Help selected %q", got)
 	}
 	if h.a.rightNavigator != navOutline {
 		t.Fatal("switching inspector tabs discarded the moved navigator")
@@ -157,8 +183,8 @@ func TestMovedNavigatorIsAnInspectorTab(t *testing.T) {
 
 	h.tt.ClickAt(right.Bounds.X+right.Bounds.W/2, right.Bounds.Y+right.Bounds.H/2)
 	h.tt.Frame()
-	if h.a.cfg.InspectorTab != inspectorNavigatorTab {
-		t.Fatalf("clicking the moved navigator tab selected %q", h.a.cfg.InspectorTab)
+	if got := h.a.inspectorTab(); got != inspectorNavigatorTab {
+		t.Fatalf("clicking the moved navigator tab selected %q", got)
 	}
 	if h.tt.HasText(inspectorText("inspectorEmpty")) {
 		t.Fatal("moved navigator tab still shows the Quick Help page")
@@ -169,8 +195,8 @@ func TestMovedNavigatorIsAnInspectorTab(t *testing.T) {
 	if h.a.rightNavigator != navNone {
 		t.Fatal("choosing the moved navigator in the primary sidebar did not move it back")
 	}
-	if h.a.cfg.InspectorTab != "quickhelp" {
-		t.Fatalf("moving the navigator back left the inspector on %q", h.a.cfg.InspectorTab)
+	if got := h.a.inspectorTab(); got != "quickhelp" {
+		t.Fatalf("moving the navigator back left the inspector on %q", got)
 	}
 	if count, _, _ := outlineSegments(); count != 1 {
 		t.Fatalf("moved-back Outline still has %d segments", count)
@@ -188,13 +214,20 @@ func TestMovedNavigatorInspectorTabPersists(t *testing.T) {
 		t.Fatalf("session did not save the moved navigator: %+v", saved.RightNavigator)
 	}
 	h.a.rightNavigator = navNone
-	h.a.cfg.QuickHelpInspector = false
+	h.a.inspector.layout.Open = false
 	h.a.restoreSession()
 	if h.a.rightNavigator != navOutline || !h.a.inspectorOpen() {
 		t.Fatalf("session did not restore the moved navigator: view=%d inspector=%v", h.a.rightNavigator, h.a.inspectorOpen())
 	}
 	if h.a.inspectorTab() != inspectorNavigatorTab {
 		t.Fatalf("restored moved navigator is not its inspector tab: %q", h.a.inspectorTab())
+	}
+	h.a.toggleInspector()
+	h.a.captureSession()
+	h.a.inspector.layout.Open = true
+	h.a.restoreSession()
+	if h.a.rightNavigator != navOutline || h.a.inspectorOpen() {
+		t.Fatalf("session reopened a closed inspector with a moved navigator: view=%d inspector=%v", h.a.rightNavigator, h.a.inspectorOpen())
 	}
 }
 
@@ -285,5 +318,46 @@ func TestNavigatorBarSegmentsAreAccessible(t *testing.T) {
 		if seg.Checked != (i == h.a.navigator) {
 			t.Errorf("navigator segment %q checked = %v with %d chosen", name, seg.Checked, h.a.navigator)
 		}
+	}
+}
+
+func TestProjectTreeRowsStayInsideSidebarInset(t *testing.T) {
+	changed := "changed-file-with-a-very-long-name-that-middle-truncates-in-the-sidebar.prompt.md"
+	plain := "plain-file-with-a-very-long-name-that-middle-truncates-in-the-sidebar.prompt.md"
+	root := writeTree(t, map[string]string{
+		changed: "x\n",
+		plain:   "x\n",
+	})
+	h := newHarness(t, root)
+	h.a.sidebarW = 260
+	h.a.git.root = root
+	h.a.git.decor = map[string]byte{filepath.Join(root, changed): 'U'}
+	h.tt.Frame()
+
+	visibleEnd := h.a.sidebarW - sidebarInset
+	plainRect, ok := h.tt.Find(plain)
+	if !ok {
+		t.Fatalf("plain file row is missing: %q", h.tt.Texts())
+	}
+	if end := plainRect.X + plainRect.W; end > visibleEnd+0.5 {
+		t.Fatalf("file name reaches past the sidebar's visible inset: end=%v limit=%v", end, visibleEnd)
+	}
+
+	changedRect, ok := h.tt.Find(changed)
+	if !ok {
+		t.Fatalf("changed file row is missing: %q", h.tt.Texts())
+	}
+	statusRect, ok := h.tt.Find("U")
+	if !ok {
+		t.Fatalf("changed file status is missing: %q", h.tt.Texts())
+	}
+	if changedRect.X+changedRect.W >= statusRect.X {
+		t.Fatalf("file name overlaps its git status: name=%+v status=%+v", changedRect, statusRect)
+	}
+	if end := statusRect.X + statusRect.W; end > visibleEnd+0.5 {
+		t.Fatalf("git status reaches past the sidebar's visible inset: end=%v limit=%v", end, visibleEnd)
+	}
+	if gap := visibleEnd - (statusRect.X + statusRect.W); gap < 4.5 || gap > 7.5 {
+		t.Fatalf("git status does not keep the row's trailing padding: gap=%v status=%+v", gap, statusRect)
 	}
 }

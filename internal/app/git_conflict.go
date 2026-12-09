@@ -33,46 +33,47 @@ func gitConflictText(key string) string {
 func conflictTab(path string) string { return diffTabPrefix + "conflict:" + path }
 
 func (a *App) gitConflictTabKey(root, path string) string {
-	if a.cfg.GitAutoDiscover && a.git.workingCopies[root] != nil && root != a.git.root {
+	if a.workingCopyAt(root) != nil && !sameDirectory(root, a.git.root) {
 		return conflictTab(root + "\x00" + path)
 	}
 	return conflictTab(path)
 }
 
-func (a *App) gitConflictRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, ch git.Change, depth int, name string, showPath bool) {
+func (a *App) gitConflictRowIn(c *ui.Context, root string, workingCopy *gitWorkingCopy, ch git.Change, rowInset float32, depth int, name string, showPath bool) {
 	label := fmt.Sprintf(gitConflictText("gitResolveFile"), ch.Path)
 	tabKey := a.gitConflictTabKey(root, ch.Path)
-	row := ui.ButtonBase(c.Key(tabKey)).Label(label).
-		FillWidth().Height(gitSidebarRowHeight).
-		PaddingStart(treeInset(gitChangesInset, depth)).Radius(4)
-	if a.focus.active == tabKey {
-		row.Background(colors(c).SelectedRow)
-	} else if row.Hovered() {
-		row.Background(colors(c).Pill)
-	}
-	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-			if showPath {
-				fileIcon(c, name, 15)
-				gitFileNameAndPath(c, ch.Path, "", gitSidebarRowLabelSize)
-			} else {
-				treeArrowSpace(c)
-				treeLabel(c, treeLabelOptions{Name: name, IconSize: 15, FontSize: gitSidebarRowLabelSize})
-			}
-			ui.Box(c).Grow(1)
-			ui.Text(c, "!").FontSize(11).FontWeight(600).TextColor(a.gitStatusColor('!')).Padding(0, 3).Shrink(0)
-		})
-	})
-	row.OnClick(func() {
-		if workingCopy != nil {
-			workingCopy.selected = nil
-			workingCopy.selectionAnchor = ""
-			a.showGitWorkingCopyDiff(root, ch, false, a.focus, sideNone, len(a.focus.order), workingCopy)
-		} else {
-			a.git.selected = nil
-			a.git.selectionAnchor = ""
-			a.showGitDiff(ch, false)
+	gitInsetRow(c, treeInset(rowInset, depth), func() {
+		row := ui.ButtonBase(c.Key(tabKey)).Label(label).
+			FillWidth().Height(gitSidebarRowHeight).Radius(4)
+		if a.focus.active == tabKey {
+			row.Background(colors(c).SelectedRow)
+		} else if row.Hovered() {
+			row.Background(colors(c).Pill)
 		}
+		row.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+				if showPath {
+					fileIcon(c, name, 15)
+					gitFileNameAndPath(c, ch.Path, "", gitSidebarRowLabelSize)
+				} else {
+					treeArrowSpace(c)
+					treeLabel(c, treeLabelOptions{Name: name, IconSize: 15, FontSize: gitSidebarRowLabelSize})
+				}
+				ui.Box(c).Grow(1)
+				ui.Text(c, "!").FontSize(11).FontWeight(600).TextColor(a.gitStatusColor('!')).Padding(0, 3).Shrink(0)
+			})
+		})
+		row.OnClick(func() {
+			if workingCopy != nil {
+				workingCopy.selected = nil
+				workingCopy.selectionAnchor = ""
+				a.showGitWorkingCopyDiff(root, ch, false, a.focus, sideNone, len(a.focus.order), workingCopy)
+			} else {
+				a.git.selected = nil
+				a.git.selectionAnchor = ""
+				a.showGitDiff(ch, false)
+			}
+		})
 	})
 }
 
@@ -106,13 +107,13 @@ func (a *App) loadGitConflict(v *gitDiffTab) {
 		return
 	}
 	*m = gitConflictView{loading: true}
-	workingCopy := a.git.workingCopies[root]
+	workingCopy := a.workingCopyAt(root)
 	ctx, gen, scopeSeq, name := a.wsCtx, a.gen, a.git.scopeSeq, v.name
 	go func() {
 		file, err := git.LoadConflict(ctx, root, name)
 		a.post.Post(func() {
 			if a.gen != gen || root == a.git.root && a.git.scopeSeq != scopeSeq ||
-				root != a.git.root && (workingCopy == nil || a.git.workingCopies[root] != workingCopy) {
+				root != a.git.root && (workingCopy == nil || a.workingCopyAt(root) != workingCopy) {
 				return
 			}
 			m.loading, m.file, m.err = false, file, err
@@ -172,7 +173,7 @@ func (a *App) saveGitConflict(v *gitDiffTab) {
 	if root == "" {
 		root = a.git.root
 	}
-	workingCopy := a.git.workingCopies[root]
+	workingCopy := a.workingCopyAt(root)
 	groupScoped := workingCopy != nil
 	busy := a.git.busy
 	if groupScoped {
@@ -205,7 +206,7 @@ func (a *App) saveGitConflict(v *gitDiffTab) {
 	go func() {
 		err := file.Resolve(ctx, choices)
 		a.post.Post(func() {
-			if a.gen != gen || groupScoped && a.git.workingCopies[root] != workingCopy ||
+			if a.gen != gen || groupScoped && a.workingCopyAt(root) != workingCopy ||
 				!groupScoped && (a.git.scopeSeq != scopeSeq || a.git.root != root) {
 				return
 			}
@@ -313,16 +314,16 @@ func (a *App) gitConflictToolbar(c *ui.Context, v *gitDiffTab, openFile func()) 
 	m := v.conflict
 	root := a.gitDiffRoot(v)
 	busy := a.git.busy
-	if workingCopy := a.git.workingCopies[root]; workingCopy != nil {
+	if workingCopy := a.workingCopyAt(root); workingCopy != nil {
 		busy = workingCopy.busy || root == a.git.root && a.git.busy
 	}
 	ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 8).Gap(5).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(colors(c).Separator).Children(func() {
 		if len(m.choices) > 0 {
 			prev, next := gitConflictText("gitConflictPrevious"), gitConflictText("gitConflictNext")
-			glyphButton(c, icChangeUp, prev, prev, false, m.saving || m.at == 0).
+			glyphButton(c, icons.ChangeUp, prev, prev, false, m.saving || m.at == 0).
 				OnClick(func() { a.selectGitConflict(v, m.at-1) })
-			glyphButton(c, icChangeDown, next, next, false, m.saving || m.at+1 == len(m.choices)).
+			glyphButton(c, icons.ChangeDown, next, next, false, m.saving || m.at+1 == len(m.choices)).
 				OnClick(func() { a.selectGitConflict(v, m.at+1) })
 			ui.Text(c, fmt.Sprintf(gitConflictText("gitConflictPosition"), m.at+1, len(m.choices))).FontSize(12).Bold().SingleLine()
 			ui.Text(c, fmt.Sprintf(gitConflictText("gitConflictLine"), m.file.Hunks[m.at].Line)).FontSize(11).TextColor(colors(c).Muted).
@@ -334,9 +335,9 @@ func (a *App) gitConflictToolbar(c *ui.Context, v *gitDiffTab, openFile func()) 
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		}
 		open := gitConflictText("gitConflictOpenFile")
-		glyphButton(c, icGitOpen, open, open, false, m.saving).OnClick(openFile)
+		glyphButton(c, icons.GitOpen, open, open, false, m.saving).OnClick(openFile)
 		reload := gitConflictText("gitConflictReload")
-		glyphButton(c, icRefresh, reload, reload, false, m.saving).OnClick(func() { a.loadGitConflict(v) })
+		glyphButton(c, icons.Refresh, reload, reload, false, m.saving).OnClick(func() { a.loadGitConflict(v) })
 		save := gitConflictText("gitConflictSave")
 		if m.saving {
 			save = gitConflictText("gitConflictSaving")

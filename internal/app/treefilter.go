@@ -37,11 +37,7 @@ func (a *App) syncFilter() {
 	f := &a.filter
 	if rules := a.hiddenRules(); f.hidden != rules {
 		f.hidden, f.forQuery = rules, ""
-		for _, dir := range a.dirs {
-			if dir.loaded {
-				a.computeNested(dir)
-			}
-		}
+		a.regroup()
 	}
 	q := strings.TrimSpace(f.query)
 	if q == "" {

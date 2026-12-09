@@ -54,6 +54,7 @@ type findState struct {
 	rgErr       error
 	tree        ui.OutlineState[findKey]
 	row         int
+	collapseNew bool // files a search in progress finds stay folded
 }
 
 // findKey is a row of the results: a file, or one of its matches.
@@ -127,6 +128,55 @@ func (a *App) rerunSavedFindQuery(query config.SavedFindQuery) {
 	a.runFind()
 }
 
+// openFindNavigator shows the Find navigator, as Cmd+Shift+F. The text
+// the editor has selected, or the word the caret is on when nothing is
+// selected, seeds the query — but only as the panel is revealed, or
+// when a selection is there to seed from: the query of a panel already
+// open is the user's, and revealing it does not retype it, as VS Code
+// seeds only on reveal.
+func (a *App) openFindNavigator() {
+	reveal := a.sidebarOff || a.navigator != navFind
+	a.sidebarOff, a.navigator, a.find.focus = false, navFind, true
+	seed := ""
+	if reveal || a.hasSelection() {
+		seed = a.findQuerySeed()
+	}
+	if seed != "" && seed != a.find.opts.Query {
+		a.find.opts.Query = seed
+		a.findSoon()
+	}
+}
+
+// hasSelection reports whether the active editor has text selected.
+func (a *App) hasSelection() bool {
+	st := a.activeEditor()
+	return st != nil && !st.Selection().Empty()
+}
+
+// findQuerySeed is the text a workspace search starts from: the first
+// line of the editor's selection, or the word at the caret when nothing
+// is selected; "" when neither exists. A selection of whitespace seeds
+// nothing — and keeps the caret's word out of it, as VS Code's seeding
+// of an empty selection does.
+func (a *App) findQuerySeed() string {
+	st := a.activeEditor()
+	if st == nil {
+		return ""
+	}
+	if sel := st.Selection(); !sel.Empty() {
+		text := st.SelectedText()
+		first, _, _ := strings.Cut(text, "\n")
+		return strings.TrimSpace(first)
+	}
+	pos := st.CursorPos()
+	if pos.Line < 0 || pos.Line >= st.Buffer.LineCount() {
+		return ""
+	}
+	line := st.Buffer.Line(pos.Line)
+	start, end := wordAt(line, pos.Col)
+	return line[start:end]
+}
+
 // findSoon searches once typing stops for a moment.
 func (a *App) findSoon() {
 	a.find.confirm = false
@@ -156,6 +206,7 @@ func (a *App) runFind() {
 	f.results, f.stats, f.err = nil, search.Stats{}, nil
 	f.tree.Open = ui.Selection[findKey]{}
 	f.row = -1
+	f.collapseNew = false
 	f.ran = f.opts
 	if strings.TrimSpace(f.opts.Query) == "" || a.root == "" {
 		f.running = false
@@ -275,7 +326,9 @@ func (a *App) addFindResults(files []search.File) {
 			continue
 		}
 		f.results = slices.Insert(f.results, i, file)
-		f.tree.Open.Add(findKey{path: file.Path, match: -1})
+		if !f.collapseNew {
+			f.tree.Open.Add(findKey{path: file.Path, match: -1})
+		}
 		f.stats.Files++
 		f.stats.Matches += len(file.Matches)
 	}
@@ -310,6 +363,32 @@ func (a *App) findFile(path string) *search.File {
 	return &a.find.results[i]
 }
 
+// toggleFile folds a file's matches, or shows them again.
+func (f *findState) toggleFile(path string) {
+	key := findKey{path: path, match: -1}
+	if f.tree.Open.Has(key) {
+		f.tree.Open.Remove(key)
+	} else {
+		f.tree.Open.Add(key)
+	}
+}
+
+// collapseAll folds every file's matches, and the files of a search still
+// running as they arrive.
+func (f *findState) collapseAll() {
+	f.tree.Open.Clear()
+	f.collapseNew = true
+}
+
+// expandAll shows every file's matches, and the files of a search still
+// running as they arrive.
+func (f *findState) expandAll() {
+	for _, r := range f.results {
+		f.tree.Open.Add(findKey{path: r.Path, match: -1})
+	}
+	f.collapseNew = false
+}
+
 // findChildren lists a result row's children: a file's matches.
 func (a *App) findChildren(k findKey) []findKey {
 	if k.match >= 0 {
@@ -324,6 +403,15 @@ func (a *App) findChildren(k findKey) []findKey {
 		out[i] = findKey{path: k.path, match: i}
 	}
 	return out
+}
+
+// activateFindRow folds a file row, or opens the match a match row names.
+func (a *App) activateFindRow(k findKey) {
+	if k.match < 0 {
+		a.find.toggleFile(k.path)
+		return
+	}
+	a.openMatch(k)
 }
 
 // openMatch shows a match in the focused group, selected.

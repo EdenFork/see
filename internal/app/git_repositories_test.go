@@ -42,7 +42,6 @@ func TestGitRepositoriesNavigator(t *testing.T) {
 	gitRun(t, root, "update-ref", "refs/remotes/origin/release/next", "HEAD")
 	h := newHarness(t, root)
 	h.readGit()
-	h.a.git.autoFetch = false
 	for _, label := range []string{locales.MsgGitNavigator(), locales.GitRepositories()} {
 		if err := h.tt.Click(label); err != nil {
 			t.Fatal(err)
@@ -83,7 +82,6 @@ func TestGitRepositoriesDeleteRefs(t *testing.T) {
 	gitRun(t, root, "update-ref", "refs/remotes/origin/topic", "HEAD")
 	h := newHarness(t, root)
 	h.readGit()
-	h.a.git.autoFetch = false
 	for _, label := range []string{locales.MsgGitNavigator(), locales.GitRepositories()} {
 		if err := h.tt.Click(label); err != nil {
 			t.Fatal(err)
@@ -135,28 +133,58 @@ func TestGitRepositoriesDeleteRefs(t *testing.T) {
 	h.a.deleteConfirm.actions[1].fn()
 }
 
-func TestGitRepositoriesTabsUseKeyboardAndSelectedState(t *testing.T) {
+func TestGitRepositoriesFoldExpandsUnderChanges(t *testing.T) {
 	root := gitRepo(t, map[string]string{"a.txt": "base\n"})
 	h := newHarness(t, root)
 	h.readGit()
 	h.a.navigator = navGit
-	h.tt.Advance(300 * time.Millisecond)
 	h.tt.Frame()
-	if _, ok := h.tt.AccessByRole(ui.RoleTabList, ""); !ok {
-		t.Fatal("Git navigator tabs are not exposed as a tab list")
+
+	if h.a.git.repositoryView.open {
+		t.Fatal("Repositories starts open")
 	}
-	working, ok := h.tt.AccessByRole(ui.RoleTab, locales.GitRepositoryChanges())
-	if !ok || !working.Selected {
-		t.Fatalf("Working Copy is not exposed as the selected tab: %+v (%v)", working, ok)
+	header, ok := h.tt.AccessByRole(ui.RoleButton, locales.GitRepositories())
+	if !ok || header.Expanded {
+		t.Fatalf("Repositories is not a folded button: %+v (%v)", header, ok)
 	}
-	if err := h.tt.Click(locales.GitRepositoryChanges()); err != nil {
+	if err := h.tt.Click(locales.GitRepositories()); err != nil {
 		t.Fatal(err)
 	}
-	h.tt.Key(0, ui.KeyRight)
 	h.tt.Frame()
-	repositories, ok := h.tt.AccessByRole(ui.RoleTab, locales.GitRepositories())
-	if h.a.git.repositoryView.page != 1 || !ok || !repositories.Selected {
-		t.Fatalf("Right did not select Repositories through tab navigation: page %d, tab %+v (%v)", h.a.git.repositoryView.page, repositories, ok)
+	header, _ = h.tt.AccessByRole(ui.RoleButton, locales.GitRepositories())
+	if !h.a.git.repositoryView.open || !header.Expanded {
+		t.Fatalf("clicking Repositories did not unfold it: open %v, header %+v", h.a.git.repositoryView.open, header)
+	}
+	if !h.tt.HasText(locales.GitRepositoryBranches()) {
+		t.Fatalf("the repository tree is missing after unfolding: %q", h.tt.Texts())
+	}
+	if err := h.tt.Click(locales.GitRepositories()); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if h.a.git.repositoryView.open {
+		t.Fatal("clicking Repositories did not fold the repository tree away")
+	}
+	if _, ok := h.tt.AccessByRole(ui.RoleButton, locales.GitRepositoryBranches()); ok {
+		t.Fatal("the repository tree remains after folding Repositories")
+	}
+	if h.a.git.historyClosed {
+		t.Fatal("folding Repositories did not bring History back")
+	}
+
+	// Unfolding History folds Repositories, so the two long lists never
+	// squeeze each other into a strip.
+	if err := h.tt.Click(locales.GitRepositories()); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if err := h.tt.Click(locales.MsgHistory()); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if h.a.git.repositoryView.open || h.a.git.historyClosed {
+		t.Fatalf("unfolding History did not fold Repositories: repos %v, history closed %v",
+			h.a.git.repositoryView.open, h.a.git.historyClosed)
 	}
 }
 
@@ -183,6 +211,10 @@ func TestChildGitRepositoryDiscoveryIsOptInAndSelectionStaysExplicit(t *testing.
 		}
 		h.tt.Frame()
 	}
+	// Fold Changes so a repository's name names its choice, not its
+	// working copy group above it.
+	h.a.git.changesClosed = true
+	h.tt.Frame()
 	if err := h.tt.Click("frontend"); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +295,7 @@ func TestCodeWorkspaceSelectsEachConfiguredRepositoryWithoutNestedDiscovery(t *t
 	}
 
 	h.a.navigator = navGit
-	h.a.git.repositoryView.page = 1
+	h.a.git.repositoryView.open = true
 	h.tt.Frame()
 	if err := h.tt.Click("Backend"); err != nil {
 		t.Fatalf("select backend repository: %v; text=%q", err, h.tt.Texts())
@@ -521,6 +553,10 @@ func TestDiscoveredRepositoryCommitComposersShowForUnstagedChanges(t *testing.T)
 	}
 	byY(headers)
 	byY(fields)
+	byY(buttons)
+	for i := range fields {
+		assertCommitFieldCentred(t, fields[i], buttons[i])
+	}
 	byY(sections)
 	byY(fileRows)
 	for i := range headers {
@@ -540,7 +576,7 @@ func TestDiscoveredRepositoryCommitComposersShowForUnstagedChanges(t *testing.T)
 	}
 	for _, button := range buttons {
 		if !button.Disabled {
-			t.Fatalf("commit became enabled without staged changes: %+v", button)
+			t.Fatalf("commit became enabled without a draft: %+v", button)
 		}
 	}
 	for i, draft := range []string{"backend draft", "frontend draft"} {
@@ -556,8 +592,11 @@ func TestDiscoveredRepositoryCommitComposersShowForUnstagedChanges(t *testing.T)
 			values[access.Value] = true
 			focused = focused || access.Focused
 		}
-		if access.Role == ui.RoleButton && access.Name == locales.MsgCommit() && !access.Disabled {
-			t.Fatalf("draft enabled commit without staged changes: %+v", access)
+		// As VSCode's input, the draft enables committing: without staged
+		// changes it asks first rather than committing on the spot, so the
+		// control is enabled either way.
+		if access.Role == ui.RoleButton && access.Name == locales.MsgCommit() && access.Disabled {
+			t.Fatalf("a draft did not enable the commit control: %+v", access)
 		}
 	}
 	if !values["frontend draft"] || !values["backend draft"] {
@@ -867,4 +906,45 @@ func TestGitLogTagAndCherryPickActions(t *testing.T) {
 	h.settleFrames(func() bool {
 		return h.a.focus.diffs[gitLogTab].log.selected == head
 	})
+}
+
+func TestSelectingDiscoveredRepositoryDoesNotRefreshUnrelatedRepositories(t *testing.T) {
+	workspace := t.TempDir()
+	frontend := nestedGitRepo(t, filepath.Join(workspace, "frontend"), "frontend.txt", "base\n", "changed\n")
+	backend := nestedGitRepo(t, filepath.Join(workspace, "backend"), "backend.txt", "base\n", "changed\n")
+	cfg := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	cfg.GitAutoDiscover = true
+	h := newHarnessWithConfig(t, workspace, cfg)
+	h.a.refreshGitDiscovery()
+	h.settle(func() bool {
+		front := h.a.git.workingCopies[frontend]
+		back := h.a.git.workingCopies[backend]
+		return h.a.git.repositoriesLoaded && front != nil && back != nil && !front.loading && !back.loading
+	})
+	front := h.a.git.workingCopies[frontend]
+	frontRefreshes := front.refreshSeq
+
+	h.a.selectGitRepository(backend)
+	h.settle(func() bool { return h.a.git.root == backend && !h.a.git.loading })
+	if front.refreshSeq != frontRefreshes {
+		t.Fatalf("selecting backend refreshed unrelated frontend: before=%d after=%d", frontRefreshes, front.refreshSeq)
+	}
+}
+
+func TestInitialDiscoveryReadsChildRepositoriesBesideTheSelectedWorkspaceRepository(t *testing.T) {
+	workspace := gitRepo(t, map[string]string{"root.txt": "base\n"})
+	writeFile(t, workspace, "root.txt", "changed\n")
+	child := nestedGitRepo(t, filepath.Join(workspace, "child"), "child.txt", "base\n", "changed\n")
+	cfg := config.Load(filepath.Join(t.TempDir(), "settings.json"))
+	cfg.GitAutoDiscover = true
+	h := newHarnessWithConfig(t, workspace, cfg)
+	workspace = canonicalDiskPath(workspace)
+	h.a.refreshGitDiscovery()
+	h.settle(func() bool {
+		childCopy := h.a.git.workingCopies[child]
+		return h.a.git.repositoriesLoaded && h.a.git.root == workspace && childCopy != nil && !childCopy.loading
+	})
+	if got := h.a.git.workingCopies[child].changes; len(got) != 1 || got[0].Path != "child.txt" {
+		t.Fatalf("initial discovery did not read child repository beside the selected one: %+v", got)
+	}
 }

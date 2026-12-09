@@ -120,7 +120,7 @@ func (a *App) showHierarchyAt(g *group, types bool) {
 	}
 	m := a.serverFor(d.path)
 	if m == nil {
-		a.flash(locales.MsgNoLanguageServerIsConfiguredForThisFile())
+		a.note(locales.MsgNoLanguageServerIsConfiguredForThisFile())
 		return
 	}
 	if !a.workspaceTrusted() {
@@ -415,6 +415,7 @@ func (a *App) callsPanel(c *ui.Context) {
 		return
 	}
 	cs.tree.Indent = 12
+	cs.tree.Prefix = outlinePrefix(c, 12)
 	ui.SplitPercent(c.Key("call-hierarchy-panes"), &cs.split, func() {
 		ui.Column(c).FillHeight().Clip().Children(func() {
 			if cs.preview != nil {
@@ -569,7 +570,7 @@ func (a *App) callRow(c *ui.Context, k int) {
 		a.callStatusRow(c, k)
 		return
 	}
-	row := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Margin(-2, 0).Padding(2, 0)
+	row := ui.Row(c).Grow(1).Height(workspaceTreeRowHeight).AlignItems(ui.Center).Gap(6)
 	row.Children(func() {
 		a.callItemRow(c, n)
 	})
@@ -602,20 +603,20 @@ func (a *App) callRow(c *ui.Context, k int) {
 func (a *App) callStatusRow(c *ui.Context, k int) {
 	cs := &a.calls
 	parent := &cs.nodes[cs.nodes[k].parent]
-	row := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Margin(-2, 0).Padding(2, 0)
+	row := ui.Row(c).Grow(1).Height(workspaceTreeRowHeight).AlignItems(ui.Center).Gap(6)
 	row.Children(func() {
 		switch {
 		case parent.pending:
 			ui.Spinner(c)
-			ui.Text(c, a.hierarchyText("Loading")).FontSize(12).TextColor(colors(c).Muted).SingleLine().Shrink(1)
+			ui.Text(c, a.hierarchyText("Loading")).FontSize(workspaceTreeFontSize).TextColor(colors(c).Muted).SingleLine().Shrink(1)
 		case parent.err != nil:
-			ui.Text(c, a.callErrorText(parent)).FontSize(12).TextColor(colors(c).Err).SingleLine().Shrink(1)
+			ui.Text(c, a.callErrorText(parent)).FontSize(workspaceTreeFontSize).TextColor(colors(c).Err).SingleLine().Shrink(1)
 			if ui.Button(c, locales.Retry()).Padding(0, 6).Clicked() {
 				parent.err = nil
 				a.expandCall(cs.nodes[k].parent)
 			}
 		default:
-			ui.Text(c, a.callEmptyText(cs.dir)).FontSize(12).TextColor(colors(c).Muted).SingleLine().Shrink(1)
+			ui.Text(c, a.callEmptyText(cs.dir)).FontSize(workspaceTreeFontSize).TextColor(colors(c).Muted).SingleLine().Shrink(1)
 		}
 	})
 }
@@ -654,7 +655,7 @@ func (a *App) callItemRow(c *ui.Context, n *callNode) {
 	if a.calls.types {
 		name = hierarchyTypeName(n.item)
 	}
-	ui.Text(c, name).FontSize(12).SingleLine().Shrink(0)
+	ui.Text(c, name).FontSize(workspaceTreeFontSize).SingleLine().Shrink(0)
 	if label := a.callItemPlace(n); label != "" {
 		ui.Text(c, label).FontSize(11).TextColor(colors(c).Muted).SingleLine().Shrink(1)
 	}

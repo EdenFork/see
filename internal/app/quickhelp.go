@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"see/internal/config"
 	"see/internal/langserver"
 	"see/internal/lsp"
 	"see/internal/nav"
@@ -28,6 +29,7 @@ import (
 // quickHelpInspector is the pane's state, for the window rather than a
 // group: it follows the focused group's caret.
 type quickHelpInspector struct {
+	layout config.WorkspaceInspector
 	pinned bool
 	// subject is the symbol shown or asked for; identity is doc +
 	// buffer version + offset, so an edit marks the shown text stale
@@ -76,34 +78,49 @@ const (
 )
 
 // inspectorOpen reports whether the pane is up.
-func (a *App) inspectorOpen() bool { return a.cfg.QuickHelpInspector }
+func (a *App) inspectorOpen() bool { return a.inspector.layout.Open }
 
-// toggleInspector opens and closes the pane, from its command, its jump
-// bar button and Settings.
+// toggleInspector opens and closes the pane from its command or toolbar.
 func (a *App) toggleInspector() {
-	a.cfg.QuickHelpInspector = !a.cfg.QuickHelpInspector
-	a.settingsChanged()
-	if !a.cfg.QuickHelpInspector {
-		in := &a.inspector
-		in.pinned = false
-		in.hasPending = false
-		if in.timer != nil {
-			in.timer.Stop()
-			in.timer = nil
-		}
-		if in.cancel != nil {
-			in.cancel()
-			in.cancel = nil
-		}
-		in.seq++
-		in.loading = false
+	a.setInspectorOpen(!a.inspectorOpen())
+}
+
+func (a *App) setInspectorOpen(open bool) {
+	in := &a.inspector
+	if in.layout.Open == open {
+		return
+	}
+	in.layout.Open = open
+	a.saveInspectorSoon()
+	if !open {
+		in.stopFollowing()
 	}
 }
 
-// inspectorW gives the pane's width, from the settings, clamped to the
-// bounds the divider holds.
+func (in *quickHelpInspector) stopFollowing() {
+	in.pinned = false
+	in.hasPending = false
+	if in.timer != nil {
+		in.timer.Stop()
+		in.timer = nil
+	}
+	if in.cancel != nil {
+		in.cancel()
+		in.cancel = nil
+	}
+	in.seq++
+	in.loading = false
+}
+
+func (a *App) saveInspectorSoon() {
+	if a.root != "" {
+		a.saveConfigSoon()
+	}
+}
+
+// inspectorW gives the pane's width, clamped to the divider's bounds.
 func (a *App) inspectorW() float32 {
-	w := a.cfg.QuickHelpWidth
+	w := a.inspector.layout.Width
 	if w <= 0 {
 		return inspectorDefWidth
 	}
@@ -275,10 +292,10 @@ func (a *App) refreshInspector() {
 // navigation.
 func (a *App) inspectorView(c *ui.Context) {
 	in := &a.inspector
-	pane := ui.Column(c).Fill().Background(colors(c).Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(colors(c).Separator)
+	pane := ui.Column(c).Fill().Background(sidebarColor(c, c.Vibrancy())).BorderWidth(0, 0, 0, 1).BorderColor(colors(c).Separator)
 	_, over := ui.DragOver[*navigatorDrag](pane)
 	if drag, ok := ui.Drop[*navigatorDrag](pane); ok {
-		a.moveNavigatorRight(drag.navigator)
+		a.queueNavigatorDrop(drag.navigator)
 	}
 	pane.Children(func() {
 		a.inspectorTabs(c)
@@ -334,10 +351,10 @@ func (a *App) inspectorHeader(c *ui.Context) {
 			ui.Text(c, inspectorText("inspectorStale")).FontSize(11).TextColor(colors(c).Muted).SingleLine()
 		}
 		ui.Box(c).Grow(1)
-		if glyphButton(c, icRefresh, inspectorText("inspectorRefresh"), inspectorText("inspectorRefresh"), false, !in.hasSubject).Clicked() {
+		if glyphButton(c, icons.Refresh, inspectorText("inspectorRefresh"), inspectorText("inspectorRefresh"), false, !in.hasSubject).Clicked() {
 			a.refreshInspector()
 		}
-		pin := glyphToggle(c, icPin, inspectorText("inspectorPin"), inspectorText("inspectorPinTip"), in.pinned, !in.hasSubject)
+		pin := glyphToggle(c, icons.Pin, inspectorText("inspectorPin"), inspectorText("inspectorPinTip"), in.pinned, !in.hasSubject)
 		if pin.Clicked() {
 			a.pinInspector()
 		}
@@ -397,7 +414,7 @@ func (a *App) inspectorBody(c *ui.Context) {
 // "No Quick Help" state: a dim icon over a muted explanation.
 func (a *App) inspectorEmpty(c *ui.Context, text string) {
 	ui.Column(c).FillWidth().Grow(1).Center().Padding(0, 20).Gap(8).Children(func() {
-		symbolIcon(c, icDocQuestion, 32, colors(c).Dim)
+		symbolIcon(c, icons.DocQuestion, 32, colors(c).Dim)
 		ui.Text(c, text).FontSize(12).TextColor(colors(c).Muted).TextAlign(ui.Center).FillWidth()
 	})
 }
@@ -408,44 +425,35 @@ func (a *App) inspectorEmpty(c *ui.Context, text string) {
 func (a *App) inspectorContent(c *ui.Context) {
 	in := &a.inspector
 	sections := splitQuickHelp(in.markdown)
-	ui.Column(c).FillWidth().Padding(6, 6, 14, 6).Gap(20).Children(func() {
+	ui.Column(c).FillWidth().Padding(8, 6, 14, 6).Gap(16).Children(func() {
 		render := func(label, body string) {
 			if body == "" {
 				return
 			}
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, quickHelpText(label)).FontSize(12).FontWeight(600).TextColor(colors(c).Muted).SingleLine()
-				markdown.View(c, body, &markdown.Options{OnLink: a.openDocLink})
+			inspectorSection(c, quickHelpText(label), func() {
+				ui.Column(c).FillWidth().Padding(2, 10).Children(func() {
+					markdown.View(c, body, popoverProseOptions(c, a.openDocLink))
+				})
 			})
 		}
 		if strings.TrimSpace(in.markdown) == "" && in.declared == nil {
+			msg := inspectorText("inspectorNoDoc")
 			if in.err != nil {
-				ui.Text(c, in.err.Error()).FontSize(12).TextColor(colors(c).Muted).FillWidth()
-			} else {
-				ui.Text(c, inspectorText("inspectorNoDoc")).FontSize(12).TextColor(colors(c).Muted).FillWidth()
+				msg = in.err.Error()
 			}
+			ui.Text(c, msg).FontSize(12).TextColor(colors(c).Muted).Padding(0, 10).FillWidth()
 		}
 		if in.err != nil && strings.TrimSpace(in.markdown) != "" {
-			ui.Text(c, in.err.Error()).FontSize(12).TextColor(colors(c).Muted).FillWidth()
+			ui.Text(c, in.err.Error()).FontSize(12).TextColor(colors(c).Muted).Padding(0, 10).FillWidth()
 		}
 		render("quickHelpSummary", sections.summary)
 		if sections.declaration != "" {
-			markdown.View(c, sections.declaration, &markdown.Options{
-				CodeBlock: func(c *ui.Context, b *markdown.CodeBlockView) {
-					th := markdown.DefaultTheme(c.Theme())
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(c, quickHelpText("quickHelpDeclaration")).FontSize(12).
-								FontWeight(600).TextColor(colors(c).Muted).SingleLine()
-							ui.Spacer(c)
-							b.CopyButton(c)
-						})
-						ui.Column(c).FillWidth().Background(th.CodeBlockBackground).
-							Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip().Children(func() {
-							b.Body(c)
-						})
+			inspectorSection(c, quickHelpText("quickHelpDeclaration"), func() {
+				ui.Column(c).FillWidth().Padding(2, 10).Children(func() {
+					ui.Column(c).FillWidth().Background(colors(c).Card).Radius(6).Padding(4, 8).Clip().Children(func() {
+						markdown.View(c, sections.declaration, popoverDeclarationOptions())
 					})
-				},
+				})
 			})
 		}
 		render("quickHelpDiscussion", sections.discussion)
@@ -472,10 +480,10 @@ func (a *App) inspectorDocButton(c *ui.Context) {
 		}
 		row.Children(func() {
 			ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
-				symbolIcon(c, icExternal, 13, colors(c).Muted)
+				symbolIcon(c, icons.External, 13, colors(c).Muted)
 				ui.Text(c, inspectorText("inspectorOpenDocs")).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				ui.Box(c).Grow(1)
-				symbolIcon(c, icChevron, 9, colors(c).Dim)
+				symbolIcon(c, icons.Chevron, 9, colors(c).Dim)
 			})
 		})
 		row.OnClick(func() { a.openDocLink(u) })
@@ -518,7 +526,7 @@ func (a *App) inspectorSourceRow(c *ui.Context) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				fileIcon(c, filepath.Base(t.path), 15)
 				ui.Text(c, line).FontSize(12).SingleLine().Ellipsis("…").TruncateMiddle().MinWidth(0).Shrink(1)
-				symbolIcon(c, icChevron, 9, colors(c).Dim)
+				symbolIcon(c, icons.Chevron, 9, colors(c).Dim)
 			})
 		})
 		row.OnClick(func() {
@@ -544,9 +552,9 @@ func (a *App) inspectorActions(c *ui.Context) {
 		label string
 		kind  string
 	}{
-		{icCallers, inspectorText("inspectorCallers"), "callers"},
-		{icChain, inspectorText("inspectorReferences"), "references"},
-		{icLayers, inspectorText("inspectorImplementations"), "implementation"},
+		{icons.Callers, inspectorText("inspectorCallers"), "callers"},
+		{icons.Chain, inspectorText("inspectorReferences"), "references"},
+		{icons.Layers, inspectorText("inspectorImplementations"), "implementation"},
 	}
 	inspectorSection(c, locales.MsgRelatedItems(), func() {
 		for i, act := range acts {
@@ -565,7 +573,7 @@ func (a *App) inspectorActions(c *ui.Context) {
 					symbolIcon(c, act.icon, 13, colors(c).Muted)
 					ui.Text(c, act.label).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					ui.Box(c).Grow(1)
-					symbolIcon(c, icChevron, 9, colors(c).Dim)
+					symbolIcon(c, icons.Chevron, 9, colors(c).Dim)
 				})
 			})
 			row.OnClick(func() { a.inspectorAction(act.kind) })
@@ -607,9 +615,9 @@ func (a *App) inspectorDivider(c *ui.Context) {
 	edge := ui.Box(c).Absolute().Left(-3).Top(0).Bottom(0).Width(7).Cursor(ui.CursorResizeEW)
 	if dx, _, ok := edge.Dragged(); ok && dx != 0 {
 		w := min(max(a.inspectorW()-dx, inspectorMinWidth), inspectorMaxWidth)
-		if w != a.cfg.QuickHelpWidth {
-			a.cfg.QuickHelpWidth = w
-			a.saveConfigSoon()
+		if w != a.inspector.layout.Width {
+			a.inspector.layout.Width = w
+			a.saveInspectorSoon()
 		}
 	}
 }

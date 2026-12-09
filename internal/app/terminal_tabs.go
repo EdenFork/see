@@ -20,14 +20,14 @@ func (a *App) termTabsBar(c *ui.Context) {
 			})
 		})
 		if tp.active != nil {
-			if termIconButton(c, icSplitH, commandLabel("terminal.splitRight"), 24, 14).Clicked() {
+			if termIconButton(c, icons.SplitH, commandLabel("terminal.splitRight"), 24, 14).Clicked() {
 				a.splitTerminal(false)
 			}
-			if termIconButton(c, icSplitV, commandLabel("terminal.splitDown"), 24, 14).Clicked() {
+			if termIconButton(c, icons.SplitV, commandLabel("terminal.splitDown"), 24, 14).Clicked() {
 				a.splitTerminal(true)
 			}
 		}
-		if termIconButton(c, icPlus, commandLabel("terminal.new"), 24, 14).Clicked() {
+		if termIconButton(c, icons.Plus, commandLabel("terminal.new"), 24, 14).Clicked() {
 			a.newTerminalTab()
 		}
 	})
@@ -58,7 +58,11 @@ func (a *App) termTabItem(c *ui.Context, tab *termTab) {
 		})
 	}
 	if v, ok := ui.Drop[*termTabDrag](e); ok && v.tab != tab {
-		a.moveTermTab(v.tab, a.termTabIndex(tab))
+		a.queueDropAction(func() {
+			if a.termTabIndex(v.tab) >= 0 && a.termTabIndex(tab) >= 0 {
+				a.moveTermTab(v.tab, a.termTabIndex(tab))
+			}
+		})
 	}
 	if e.Clicked() {
 		if active {
@@ -93,13 +97,21 @@ func (a *App) termTabItem(c *ui.Context, tab *termTab) {
 				ui.Text(c, detail).FontSize(11).TextColor(pal.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			}
 		})
-		switch {
-		case hovered:
+		closeButton := func() {
 			b := ui.ButtonBase(c).Label(locales.MsgCloseTab()).Size(16, 16).Radius(3).Shrink(0).Center().KeepFocus()
-			b.Children(func() { symbolIcon(c, icClose, 10, pal.Muted) })
+			b.Children(func() { symbolIcon(c, icons.Close, 10, pal.Muted) })
 			b.OnClick(func() { a.closeTermTab(tab) })
+		}
+		switch {
 		case termTabAttention(tab):
+			// The dot survives the hover: a program waiting for the user
+			// must not look quiet just because the pointer is over its tab.
 			ui.Box(c).Size(7, 7).Shrink(0).Radius(4).Background(termAttentionColor(c))
+			if hovered {
+				closeButton()
+			}
+		case hovered:
+			closeButton()
 		case a.termTabBusy(c, tab):
 			ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(termBusyColor(c))
 		}
@@ -186,11 +198,17 @@ func (a *App) drawTermTile(pt *ui.Painter, r ui.Rect, p *termPane, glyph bool) {
 	if prog.TileBorder {
 		pt.Stroke(r, ui.RGBA(0, 0, 0, 0.12), 3.5, 0.5)
 	}
-	if !glyph || prog.Glyph == nil {
+	if !glyph || prog.Glyph == glyphNone {
 		return
 	}
 	const s = 10
-	pt.Icon(prog.Glyph, ui.Rect{X: r.X + (r.W-s)/2, Y: r.Y + (r.H-s)/2, W: s, H: s}, prog.TileFg)
+	box := ui.Rect{X: r.X + (r.W-s)/2, Y: r.Y + (r.H-s)/2, W: s, H: s}
+	icon := prog.Glyph.icon()
+	if img := productSymbol(icon, icons.SystemSymbols); img != nil {
+		paintSymbolImage(pt, box, img, prog.TileFg)
+	} else {
+		pt.Icon(icon, box, prog.TileFg)
+	}
 }
 
 // termRenameField edits a tab's name in place: Enter or moving the focus

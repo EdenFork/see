@@ -106,6 +106,8 @@ func (a *App) captureSession() {
 		a.mergeStandaloneSession(workspace)
 		return
 	}
+	inspector := a.inspector.layout
+	workspace.Inspector = &inspector
 	if len(workspace.Folders) == 0 && !a.workspaceChanged && !a.isCodeWorkspace() {
 		workspace.Folders = slices.Clone(a.cfg.Workspaces[a.workspaceID].Folders)
 	}
@@ -214,6 +216,15 @@ func (a *App) restoreSession() {
 		return
 	}
 	a.restoreRegexToolWindow(s)
+	if s.RightNavigator != nil && *s.RightNavigator >= navFiles && *s.RightNavigator <= navBookmarks {
+		a.rightNavigator = *s.RightNavigator
+	}
+	if s.Inspector != nil {
+		a.inspector.layout = *s.Inspector
+	} else if a.rightNavigator != navNone {
+		a.inspector.layout.Open = true
+		a.inspector.layout.Tab = inspectorNavigatorTab
+	}
 	if s.Layout == nil {
 		return
 	}
@@ -222,10 +233,6 @@ func (a *App) restoreSession() {
 	a.sidebarOff = s.SidebarHidden
 	if s.Navigator >= navFiles && s.Navigator <= navBookmarks {
 		a.navigator = s.Navigator
-	}
-	if s.RightNavigator != nil && *s.RightNavigator >= navFiles && *s.RightNavigator <= navBookmarks {
-		a.rightNavigator = *s.RightNavigator
-		a.cfg.QuickHelpInspector = true
 	}
 	a.git.changesClosed, a.git.stashesClosed, a.git.historyClosed, a.git.split, a.git.logSplit = s.ChangesClosed, s.StashesClosed, s.HistoryClosed, s.GitSplit, s.GitLogSplit
 	a.openRestoredTerminals(s)
@@ -258,7 +265,7 @@ func (a *App) restoreSession() {
 				a.restoreDiffTab(g, *tab.Diff)
 				continue
 			}
-			if !filepath.IsAbs(tab.Path) || (tab.PreviewTab && !isMarkdown(tab.Path)) {
+			if !filepath.IsAbs(tab.Path) || (tab.PreviewTab && !a.hasRenderedPreview(tab.Path)) {
 				continue
 			}
 			// A stored path is input like any other: the file may have been
@@ -312,7 +319,7 @@ func (a *App) restoreSession() {
 			} else {
 				a.openIn(g, path, goTo{pos: &pos, folds: tab.Folds})
 			}
-			if tab.MarkdownPreview {
+			if tab.MarkdownPreview && a.hasRenderedPreview(path) {
 				if g.markdownPreview == nil {
 					g.markdownPreview = map[string]bool{}
 				}

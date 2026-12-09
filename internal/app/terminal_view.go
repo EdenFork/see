@@ -34,20 +34,20 @@ func (a *App) termViewBar(c *ui.Context) {
 	bar.Children(func() {
 		ui.ScrollHorizontal(c.Key("panel-tabs")).Grow(1).MinWidth(0).FillHeight().Scrollbars(false).Children(func() {
 			ui.Row(c).FillHeight().Padding(0, 4).Gap(2).AlignItems(ui.Center).Children(func() {
-				a.termViewTab(c, panelTerminal, "terminal", locales.Terminal(), icPrompt)
-				a.termViewTab(c, panelOutput, "output", locales.MsgOutput(), icLines)
-				a.termViewTab(c, panelTasks, "tasks", taskMessage("tasksTitle"), icHammer)
-				a.termViewTab(c, panelReferences, "references", locales.MsgReferences(), icPin)
-				a.termViewTab(c, panelCalls, "calls", a.hierarchyText(""), icRelated)
+				a.termViewTab(c, panelTerminal, "terminal", locales.Terminal(), icons.Terminal)
+				a.termViewTab(c, panelOutput, "output", locales.MsgOutput(), icons.Output)
+				a.termViewTab(c, panelTasks, "tasks", taskMessage("tasksTitle"), icons.Tasks)
+				a.termViewTab(c, panelReferences, "references", locales.MsgReferences(), icons.References)
+				a.termViewTab(c, panelCalls, "calls", a.hierarchyText(""), icons.Hierarchy)
 			})
 		})
 		ui.Row(c).FillHeight().Shrink(0).Padding(0, 4).Gap(1).AlignItems(ui.Center).Children(func() {
 			icon := func(icon *ui.SVG, label string) bool {
 				return termIconButton(c, icon, label, 26, 14).Clicked()
 			}
-			maxIcon, maxLabel := icMaximize, locales.MsgMaximizeThePanel()
+			maxIcon, maxLabel := icons.Maximize, locales.MsgMaximizeThePanel()
 			if tp.maximized {
-				maxIcon, maxLabel = icRestore, locales.MsgRestoreThePanel()
+				maxIcon, maxLabel = icons.Restore, locales.MsgRestoreThePanel()
 			}
 			if icon(maxIcon, maxLabel) {
 				tp.maximized = !tp.maximized
@@ -58,7 +58,7 @@ func (a *App) termViewBar(c *ui.Context) {
 					}
 				}
 			}
-			if icon(icClose, locales.MsgHideThePanel()) {
+			if icon(icons.Close, locales.MsgHideThePanel()) {
 				tp.open, tp.maximized = false, false
 			}
 		})
@@ -220,7 +220,10 @@ func (a *App) termPaneCard(c *ui.Context, tab *termTab, p *termPane) {
 	pal := colors(c)
 	focused := tab.active == p && p != nil
 	card := ui.Column(c.Key(p.id)).Fill().MinWidth(0).MinHeight(0).Radius(9).Clip().
-		Background(pal.Sidebar)
+		Background(pal.Sidebar).Border(1, pal.Hairline)
+	if focused {
+		card.Border(1, c.Theme().Accent.Alpha(0.55))
+	}
 	card.Children(func() {
 		h := ui.Row(c).FillWidth().Height(termHeaderH).Shrink(0).Padding(0, 5, 0, 8).Gap(7).AlignItems(ui.Center)
 		if focused {
@@ -249,7 +252,7 @@ func (a *App) termPaneHeader(c *ui.Context, tab *termTab, p *termPane, focused, 
 	a.sampleTermPane(c, p)
 	prog := termProgramFor(p.title, a.shellTitle())
 	name, detail := a.termPaneLabel(p, prog)
-	symbolIcon(c, prog.Glyph, 14, pal.Muted)
+	symbolIcon(c, prog.Glyph.icon(), 14, pal.Muted)
 	ui.Text(c, name).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Shrink(0).MaxWidthPercent(70)
 	if detail != "" {
 		ui.Text(c, detail).FontSize(11).TextColor(pal.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
@@ -273,18 +276,18 @@ func (a *App) termPaneHeader(c *ui.Context, tab *termTab, p *termPane, focused, 
 		button := func(icon *ui.SVG, label string) bool {
 			return termIconButton(c, icon, label, 24, 15).Clicked()
 		}
-		if button(icSplitH, locales.MsgSplitTerminal()) {
+		if button(icons.SplitH, locales.MsgSplitTerminal()) {
 			tab.active, a.term.focus = p, p
 			a.splitTerminal(false)
 		}
-		if button(icSplitV, commandLabel("terminal.splitDown")) {
+		if button(icons.SplitV, commandLabel("terminal.splitDown")) {
 			tab.active, a.term.focus = p, p
 			a.splitTerminal(true)
 		}
-		zoomIcon, zoomLabel := tpZoomIn, commandLabel("terminal.zoom")
+		zoomIcon, zoomLabel := icons.Expand, commandLabel("terminal.zoom")
 		zoomed := tab.zoom == p
 		if zoomed {
-			zoomIcon, zoomLabel = tpAllPanes, commandLabel("terminal.unzoom")
+			zoomIcon, zoomLabel = icons.Grid, commandLabel("terminal.unzoom")
 		}
 		zoomButton := termIconButton(c, zoomIcon, zoomLabel, 24, 15)
 		if zoomed {
@@ -294,7 +297,7 @@ func (a *App) termPaneHeader(c *ui.Context, tab *termTab, p *termPane, focused, 
 			tab.active, a.term.focus = p, p
 			a.toggleTermZoom()
 		}
-		if button(icClose, commandLabel("terminal.closePane")) {
+		if button(icons.Close, commandLabel("terminal.closePane")) {
 			a.closePane(p)
 		}
 	})
@@ -316,7 +319,7 @@ func (a *App) termHiddenPanesChip(c *ui.Context, tab *termTab, p *termPane, hidd
 		tab.active, a.term.focus, a.term.focusReq = p, p, p
 	})
 	chip.Children(func() {
-		symbolIcon(c, tpAllPanes, 11, accent)
+		symbolIcon(c, icons.Grid, 11, accent)
 		ui.Text(c, locales.MsgTerminalPanesHidden(fmt.Sprint(hidden))).FontSize(11).TextColor(accent)
 	})
 }
@@ -373,15 +376,19 @@ func (a *App) termPaneStatus(c *ui.Context, p *termPane, prog termProgram) termP
 	return termIdle
 }
 
-func termBusyColor(c *ui.Context) ui.Color {
-	if c.Theme().Dark {
+func termBusyColor(c *ui.Context) ui.Color { return termBusyColorFor(c.Theme().Dark) }
+
+func termBusyColorFor(dark bool) ui.Color {
+	if dark {
 		return ui.Hex("#4ade80")
 	}
 	return ui.Hex("#34a853")
 }
 
-func termAttentionColor(c *ui.Context) ui.Color {
-	if c.Theme().Dark {
+func termAttentionColor(c *ui.Context) ui.Color { return termAttentionColorFor(c.Theme().Dark) }
+
+func termAttentionColorFor(dark bool) ui.Color {
+	if dark {
 		return ui.Hex("#fbbf24")
 	}
 	return ui.Hex("#f59e0b")

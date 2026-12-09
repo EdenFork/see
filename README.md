@@ -52,6 +52,25 @@ Output goes to `build/`, as configured in [`mygo.json`](./mygo.json). On macOS, 
 
 Use `go tool mygo build -platform darwin/universal` for a universal macOS build, or `go tool mygo build -h` for other targets and signing options. Creating a DMG and signing a macOS app require macOS. To compile a standalone executable for local use instead, run `go build -o see .` and start it with `./see /path/to/project`.
 
+`make install` packages the app and installs it on this machine — the bundle in `/Applications` on macOS, `~/.local` on Linux — and `make install-dev` does the same for a build with the Dev pane. Quit See first: it replaces the installed copy. MyGo has no install command of its own, and the `install.sh` that `mygo build` writes next to the macOS bundle installs the latest released version rather than the local build.
+
+### Dev mode
+
+For looking at the app's UI by hand — the toast's look, say — work in a build made with the `dev` tag:
+
+```sh
+make dev            # the development app, with live reload
+make install-dev    # or package it and install it on this machine
+```
+
+**Settings → Dev** then previews every kind of toast at once — success, note, failure, a failure with a recovery action, a description, a long line — and fires them live: a success, a failure, a failure with Retry, a note, a long text, a description, a sticky toast, three stacked, and close all. It switches the appearance between light and dark too. The pane is there as soon as a dev build launches: nothing has to be turned on first, since an app started from Finder or the Dock inherits no shell environment.
+
+**Settings → Advanced → Dev Mode** hides the pane again, and the choice is saved with the rest of the settings. `SEE_DEV=0` turns it off for a run started from a shell, as `make dev` and `./see` are.
+
+The tag is what keeps this local: a build without it does not contain the pane or the switch at all, whatever the environment says, so release builds made with plain `go tool mygo build` never have them.
+
+[`Makefile`](./Makefile) wraps these commands. `make` alone lists every one.
+
 ### The `see` shell command
 
 In **Settings → General → Shell Command**, click **Install**, or open the command palette with **Cmd+Shift+P** and choose **Shell Command: Install 'see' Command in PATH**. This installs the command in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows); add that directory to your `PATH` if needed. On Windows, reinstall the command to create the launcher for PowerShell and Command Prompt. The command returns immediately and launches the executable in place, so use a persistent build rather than `go run`.
@@ -75,8 +94,9 @@ Use `see` or `see .` for the current folder, `see /path/to/project` to open a fo
 - **Review** — stage, unstage, commit, and discard changes, open a change as a diff tab, and see each file's status and line counts beside it in the navigator.
 - **Resolve merge conflicts** — open a file under **Conflicted Files** in the Git navigator. Compare **Current** and **Incoming**, then keep either side or both (current first) for each conflict. **Save & Stage** stages the resolved file without committing. Resolve binary conflicts and file deletions with Git; to keep a manually edited text file, review it before staging it in See.
 - **Compare branches** — choose a local or remote base in the Git navigator to review files changed since the branches diverged, including current working-tree changes.
+- **Worktrees** — the Repositories page lists the checkouts of the selected repository, their branch, and whether each is locked or missing. Each worktree's changes appear beside the repository's own under **Working Copy → Changes**, folded until opened, with its own staging, commit and discard; no extra project is opened. Open one in a window of its own, copy its path, reveal it in the file manager, or remove it — git asks first for a checkout with changes or a lock, and the branch is always kept.
 - **History** — browse the branch and its upstream, or every branch, as a graph; open a commit to read its message and files, and a file as a diff. Incoming commits carry ↓ and outgoing commits ↑. **Git: Show Log** opens a table with separate branch/tag and graph columns, aligned commit messages, authors, dates and hashes, plus the chosen commit's diffs below. Narrow editors keep the message and date visible; dense graphs scroll horizontally. Filtering hides graph connections until cleared, and older commits remain available through **Load More Commits**.
-- **Branch and sync** — switch or create branches from the branch name in the toolbar, and fetch, pull and push, with incoming and outgoing commits counted. Local status refreshes every five seconds. See fetches on opening a repository and every two minutes afterward; fetching updates remote references without changing your files. External pushes, fetches and tags also refresh the history on the next local status check.
+- **Branch and sync** — switch or create branches from the branch name in the toolbar, and fetch, pull and push, with incoming and outgoing commits counted. Local status refreshes when workspace files or Git metadata change. See fetches on opening a repository and every two minutes afterward when automatic fetching is enabled; fetching updates remote references without changing your files. External pushes, fetches and tags refresh the history through the same metadata events.
 - **Link** — copy a reference to the selected lines, or their link on GitHub, GitLab and similar hosts.
 - **Preview** — Markdown, images, and native video playback, plus hexadecimal bytes for saved files. macOS also offers Quick Look from the file navigator.
 - **Run** — a terminal rooted in the open workspace, with split panes and an experimental tabbed panel available in Beta Features.
@@ -100,7 +120,7 @@ Open Quickly matches names and relative paths. Separate terms with spaces to req
 
 In **Settings → General → Hide by regular expression**, enter one Go regular expression per line. For example, enter `\.csproj$` on one line and `\.sln$` on the next to hide both kinds of files in the project navigator. Any matching rule hides the file or folder, including a matching folder’s contents. Empty lines are skipped. **Hidden names** also accepts a comma-separated list of exact names.
 
-Clicking a file opens it as a preview, and opening another file replaces that preview. Double-click the file, its tab, or its name in the path bar, or use **Keep Preview Tab** in the command palette, to keep it. The active file always has a tab, including when it is the only open file.
+Clicking a file opens it as a preview, and opening another file replaces that preview. Double-click the file, its tab, or its name in the path bar, or use **Keep Preview Tab** in the command palette, to keep it. With a single file open in one editor, the tab bar stays out of the way and the path bar carries the file; opening a second tab or splitting the editor reveals the tab bar.
 
 Use **F6** / **Shift+F6** to cycle editor groups in layout order, keeping each group’s cursor position. **Move Tab to Next Editor** in the command palette moves the active tab to the next group, wrapping at the end.
 
@@ -305,3 +325,9 @@ The [release workflow](./.github/workflows/release.yml) checks the tag and notes
 The `MYGO_UPDATER_PRIVATE_KEY` Actions secret signs updates against the public key in `mygo.json`. Keep a secure backup of the private key: existing installations cannot accept updates signed by a different key. Every tagged version must have a nonempty changelog section with at least one bullet; the release check fails before building if it is missing.
 
 The macOS packages use ad hoc signing and are not notarized, so Gatekeeper may block them on other Macs. Windows installers are unsigned and may trigger SmartScreen. Distribution without these warnings requires configuring platform signing certificates and, for macOS, Apple notarization; see [MyGo's signing instructions](https://mygo.egoist.dev/docs/github-actions).
+
+### Canary builds
+
+The [canary workflow](./.github/workflows/canary.yml) publishes one rolling [Canary prerelease](https://github.com/wibus-wee/see/releases/tag/canary) after every push to `main`; it can also be run manually from Actions. Each build is versioned `<version>-canary.<workflow run>`, the `canary` tag moves to the built commit, and the same release's assets are replaced rather than creating a release per commit. Uploads replace the update manifests after the packages and remove older versions' assets afterward, so installed copies always see a coherent manifest.
+
+Canary builds are separate `See Canary` installations with their own bundle identifier and icon. They use the release asset URL as their update feed rather than the stable release feed, so an installed Canary keeps updating to newer Canaries. Stable builds are unchanged and do not offer Canaries. Because the workflow deliberately rewrites this prerelease, it is incompatible with GitHub immutable releases.

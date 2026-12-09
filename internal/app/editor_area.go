@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"see/internal/config"
 	"see/internal/git"
 	"see/internal/workspace"
 )
@@ -30,7 +31,7 @@ func (a *App) editorArea(c *ui.Context) {
 		a.focusGroupTarget = nil
 	}
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).FillHeight().Children(func() {
+		ui.Column(c).Grow(1).FillHeight().ClipX().Children(func() {
 			a.editorsAndPanel(c, func() {
 				ui.Column(c.Key("regex-tool-editor-workspace")).Fill().Bind(&a.regexToolWindow.workspaceHandle).Children(func() {
 					if g := a.maximized; g != nil && a.layout.find(g) != nil && len(a.groups()) > 1 {
@@ -64,7 +65,7 @@ func (a *App) navigatorDropPane(c *ui.Context) {
 	pane := ui.Column(c).Fill().Background(colors(c).Sidebar).Radius(6)
 	_, over := ui.DragOver[*navigatorDrag](pane)
 	if drag, ok := ui.Drop[*navigatorDrag](pane); ok {
-		a.moveNavigatorRight(drag.navigator)
+		a.queueNavigatorDrop(drag.navigator)
 	}
 	pane.Children(func() {
 		if over {
@@ -95,6 +96,18 @@ func (a *App) layoutView(c *ui.Context, n *layout) {
 	}
 }
 
+func (a *App) showsTabBar(g *group) bool {
+	if len(a.groups()) > 1 || len(g.order) > 1 {
+		return true
+	}
+	if len(g.order) == 1 {
+		if v := g.diffs[g.active]; v != nil && v.review != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) groupView(c *ui.Context, g *group) {
 	focused := g == a.focus && len(a.groups()) > 1
 	// The root is transparent where the window material shows; the editor stays opaque.
@@ -115,7 +128,7 @@ func (a *App) groupView(c *ui.Context, g *group) {
 		})
 	}
 	col.Children(func() {
-		if len(g.order) > 0 || len(a.groups()) > 1 {
+		if a.showsTabBar(g) {
 			a.tabBar(c, g)
 		}
 		if len(g.order) > 0 {
@@ -123,6 +136,14 @@ func (a *App) groupView(c *ui.Context, g *group) {
 				a.diffJumpBar(c, g)
 			} else {
 				a.jumpBar(c, g)
+			}
+		}
+		if len(g.order) == 0 || isDiffTab(g.active) {
+			g.jumpBarTab = ""
+			g.jumpPathMenu, g.jumpSymbolPath = false, nil
+			g.jumpFiles, g.jumpFilesDirect = false, false
+			if g.jumpSymbols {
+				a.closeJumpSymbolPicker(g, false)
 			}
 		}
 		if g == a.focus {
@@ -144,10 +165,9 @@ func (a *App) groupView(c *ui.Context, g *group) {
 			pos := st.CursorPos()
 			line := st.Buffer.Line(pos.Line)
 			column := utf8.RuneCountInString(line[:min(pos.Col, len(line))]) + 1
-			ui.Row(c).FillWidth().Height(24).Padding(0, 10).AlignItems(ui.Center).
+			ui.Row(c).FillWidth().Height(24).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 				BorderWidth(1, 0, 0, 0).BorderColor(colors(c).Separator).Background(colors(c).Editor).Children(func() {
 				a.blameStatus(c, a.docs[g.active], st)
-				a.serverStatus(c)
 				if d := a.docs[g.active]; d != nil {
 					if _, found := g.regexAtCaret(d, st); found {
 						button := ui.Button(c.Key("regex-context-action"), locales.CommandTestRegex()).FontSize(10).Height(20).Padding(1, 5).Shrink(0).Label(locales.CommandTestRegex())
@@ -155,6 +175,14 @@ func (a *App) groupView(c *ui.Context, g *group) {
 					}
 				}
 				ui.Box(c).Grow(1)
+				if pending := g.pendingPreview; pending != nil && pending.doc.loadingVisible {
+					loading := locales.MsgLoading2() + pending.doc.name + "…"
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+						ui.Spinner(c).FontSize(10)
+						ui.Text(c, loading).FontSize(11).TextColor(colors(c).Muted).
+							SingleLine().Ellipsis("…").MaxWidth(120).Shrink(1).MinWidth(0).Tooltip(loading)
+					})
+				}
 				if d != nil && d.buf != nil {
 					a.documentLanguageMenu(c, d)
 				}
@@ -171,9 +199,12 @@ func (a *App) documentLanguageMenu(c *ui.Context, d *doc) {
 		name = current.Name
 	}
 	label := locales.Language() + ": " + name
-	button := ui.ButtonBase(c.Key("document-language")).Label(label).Height(20).Padding(0, 5).Shrink(0).KeepFocus().Disabled(d.plain)
+	button := ui.ButtonBase(c.Key("document-language")).Label(label).Tooltip(label).Height(20).Padding(0, 5).Radius(4).Shrink(0).KeepFocus().Disabled(d.plain)
+	if button.Hovered() {
+		button.Background(colors(c).Pill)
+	}
 	button.Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(colors(c).Muted).SingleLine()
+		ui.Text(c, name).FontSize(11).TextColor(colors(c).Muted).SingleLine()
 	})
 	dark := c.Theme().Dark
 	button.PopoverMenuButton(func(m *ui.Menu) {
@@ -202,10 +233,14 @@ func (a *App) dropArea(c *ui.Context, g *group, content func()) {
 		zone = zoneAt(x, y, b.W, b.H)
 	}
 	if v, ok := ui.Drop[*tabDrag](area); ok {
-		a.dropTab(v, g, zone, len(g.order))
+		a.queueTabDrop(v, g, zone, len(g.order))
 	}
 	if paths := area.DroppedFiles(); paths != nil {
-		a.openDropped(g, zone, paths)
+		a.queueDropAction(func() {
+			if a.layout.find(g) != nil {
+				a.openDropped(g, zone, paths)
+			}
+		})
 	}
 	area.Children(func() {
 		content()
@@ -250,6 +285,32 @@ func zoneAt(x, y, w, h float32) side {
 	return sideBottom
 }
 
+func (a *App) queueDropAction(fn func()) {
+	a.dropActions = append(a.dropActions, fn)
+}
+
+// applyDropActions runs drops before the view builds. Applying one where
+// Drop reports it can build the same persistent widget state twice in a pass.
+func (a *App) applyDropActions() {
+	if len(a.dropActions) == 0 {
+		return
+	}
+	actions := a.dropActions
+	a.dropActions = nil
+	for _, action := range actions {
+		action()
+	}
+}
+
+func (a *App) queueTabDrop(v *tabDrag, g *group, s side, at int) {
+	a.queueDropAction(func() {
+		if a.layout.find(g) == nil || v.from != nil && a.layout.find(v.from) == nil {
+			return
+		}
+		a.dropTab(v, g, s, at)
+	})
+}
+
 func (a *App) dropTab(v *tabDrag, g *group, s side, at int) {
 	a.cancelNav()
 	if v.change != nil {
@@ -257,7 +318,7 @@ func (a *App) dropTab(v *tabDrag, g *group, s side, at int) {
 		if root == "" {
 			root = a.git.root
 		}
-		if workingCopy := a.git.workingCopies[root]; a.cfg.GitAutoDiscover && workingCopy != nil {
+		if workingCopy := a.workingCopyAt(root); workingCopy != nil {
 			a.showGitWorkingCopyDiff(root, *v.change, v.staged, g, s, at, workingCopy)
 		} else {
 			a.showGitDiffInRepository(root, *v.change, v.staged, g, s, at, nil)
@@ -428,8 +489,13 @@ func (a *App) document(c *ui.Context, g *group, d *doc) {
 			}
 			ui.Text(c, msg).FontSize(11).TextColor(colors(c).Muted).Padding(3, 12).FillWidth().Background(colors(c).TabBar)
 		}
-		if isMarkdownTab(g.active) || isMarkdown(d.path) && g.markdownPreview[d.path] {
+		previewing := isMarkdownTab(g.active) || g.markdownPreview[d.path]
+		if previewing && isMarkdown(d.path) {
 			a.markdownView(c, g, d)
+			return
+		}
+		if previewing && isMermaid(d.path) && a.cfg.BetaEnabled(config.BetaMermaidPreview) {
+			a.mermaidView(c, g, d)
 			return
 		}
 		if p := g.colorPreview; p != nil && (g != a.focus || g.active != d.path || p.path != d.path || d.buf == nil || p.version != d.buf.Version()) {
@@ -654,7 +720,16 @@ func (a *App) document(c *ui.Context, g *group, d *doc) {
 			})
 		}
 		if p := a.peek; p != nil && p.group == g && p.doc == d {
-			a.editorPeek(c, bounds, st, p.from.Line, a.peekTitle(p.t), locales.PeekDefinitionClose(), peekContentHeight(st, p), func() { a.peek = nil }, func() {
+			openDef := &peekAction{
+				icon:  icons.OpenInTab,
+				label: commandLabel("definition.goto"),
+				tip:   commandLabel("definition.goto"),
+				do: func() {
+					a.jump(p.group, p.from, p.t, p.enc)
+					a.peek = nil
+				},
+			}
+			a.editorPeekAction(c, bounds, st, p.from.Line, a.peekTitle(p.t), locales.PeekDefinitionClose(), peekContentHeight(st, p), false, openDef, func() { a.peek = nil }, func() {
 				a.peekView(c, p)
 			})
 		}
@@ -668,7 +743,7 @@ func (a *App) document(c *ui.Context, g *group, d *doc) {
 			}
 			var pin *peekAction
 			if ch.title == "references" {
-				pin = &peekAction{icon: icPin, label: commandLabel("references.pin"), tip: commandLabel("references.pin"), do: func() { a.pinReferences(ch) }}
+				pin = &peekAction{icon: icons.Pin, label: commandLabel("references.pin"), tip: commandLabel("references.pin"), do: func() { a.pinReferences(ch) }}
 			}
 			a.editorPeekAction(c, bounds, st, ch.from.Line, fmt.Sprintf("%d %s", len(ch.locs), referenceTitle(ch.title)), closeLabel, 264, false,
 				pin, func() { a.choices = nil }, func() { a.relatedView(c, ch) })
@@ -860,8 +935,8 @@ func (a *App) editorPeekSizedContent(c *ui.Context, bounds ui.Rect, st *editor.S
 			panel.Top(y).Height(height)
 		}
 		panel.
-			Radius(12).Clip().Background(pal.Popover).Border(1, pal.PopoverEdge).
-			Shadow(0, 1, 3, 0, near).Shadow(0, 12, 32, 0, far).Children(func() {
+			Radius(10).Clip().Material(popoverGlass()).Border(1, pal.PopoverEdge).
+			Shadow(0, 1, 3, 0, near).Shadow(0, 10, 28, 0, far).Children(func() {
 			ui.Row(c).FillWidth().Height(header).Shrink(0).Padding(0, 8, 0, 14).Gap(6).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.Separator).Children(func() {
 				ui.Text(c, name).FontSize(12).FontWeight(600).SingleLine().Shrink(1)
@@ -880,7 +955,7 @@ func (a *App) editorPeekSizedContent(c *ui.Context, bounds ui.Rect, st *editor.S
 						act.do()
 					}
 				}
-				if glyphButton(c, icClose, closeLabel, locales.MsgClose(), false, false).Clicked() {
+				if glyphButton(c, icons.Close, closeLabel, locales.MsgClose(), false, false).Clicked() {
 					close()
 				}
 			})
