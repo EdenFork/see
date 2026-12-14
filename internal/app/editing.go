@@ -34,8 +34,11 @@ func (a *App) openFileDialog() {
 				} else if a.multiRootWorkspacesEnabled() && strings.EqualFold(filepath.Ext(p), ".code-workspace") {
 					a.openWorkspace(p)
 				} else if a.root == "" {
-					a.showWelcome = false
+					a.showWelcome.Set(false)
 					a.openFile(p, nil)
+					if mobileUI {
+						a.mobile.read.Set(true)
+					}
 				} else {
 					a.openCLIPath(p)
 				}
@@ -79,8 +82,8 @@ func (a *App) newFile() {
 	a.docs[path] = d
 	a.openFile(path, nil)
 	a.focusEditor = a.focus.eds[path]
-	a.welcomeNote = ""
-	a.showWelcome = false
+	a.welcomeNote.Set("")
+	a.showWelcome.Set(false)
 	a.saveConfig()
 }
 
@@ -105,8 +108,8 @@ func (a *App) untitledName() string {
 
 func (a *App) newFileError(msg string) {
 	a.fail(msg)
-	if a.showWelcome {
-		a.welcomeNote = msg
+	if a.showWelcome.Get() {
+		a.welcomeNote.Set(msg)
 	}
 }
 
@@ -254,29 +257,29 @@ func (a *App) guardDirty(docs []*doc, proceed func()) bool {
 		a.discardDocs(docs)
 		return false
 	}
-	if a.confirm != nil {
+	if a.confirm.Get() != nil {
 		return true
 	}
-	a.showWelcome = false
-	a.confirm = &confirmation{message: locales.UnsavedCount(len(docs))}
-	a.confirm.actions = []action{
+	a.showWelcome.Set(false)
+	a.confirm.Set(&confirmation{message: locales.UnsavedCount(len(docs))})
+	a.confirm.Get().actions = []action{
 		{locales.MsgSave(), func() {
-			a.saveDocs(docs, func() { a.confirm = nil; proceed() })
+			a.saveDocs(docs, func() { a.confirm.Set(nil); proceed() })
 		}},
 		{locales.DiscardChanges(), func() {
-			a.confirm = nil
+			a.confirm.Set(nil)
 			a.discardDocs(docs)
 			a.allowDirty = true
 			defer func() { a.allowDirty = false }()
 			proceed()
 		}},
-		{locales.Cancel(), func() { a.confirm = nil }},
+		{locales.Cancel(), func() { a.confirm.Set(nil) }},
 	}
-	q, ask, post := a.confirm, a.host.ConfirmDirty, a.post.Post
+	q, ask, post := a.confirm.Get(), a.host.ConfirmDirty, a.post.Post
 	go func() {
 		choice, err := ask(q.message)
 		post(func() {
-			if a.confirm != q {
+			if a.confirm.Get() != q {
 				return
 			}
 			switch {
@@ -284,7 +287,7 @@ func (a *App) guardDirty(docs []*doc, proceed func()) bool {
 				q.inWindow = true
 			case err != nil:
 				a.fail(locales.MsgCouldNotShowTheConfirmation() + err.Error())
-				a.confirm = nil
+				a.confirm.Set(nil)
 			default:
 				if choice < 0 || choice >= len(q.actions) {
 					choice = 2
@@ -528,7 +531,7 @@ func (a *App) saveDoc(d *doc, overwrite bool) bool {
 			return false
 		}
 		if err != nil || !bytes.Equal(current, expectationBytes(d.diskText, d.bom)) {
-			d.conflict = true
+			d.setDiskStatus(true, d.gone)
 			a.reportConflict(d)
 			return false
 		}
@@ -557,7 +560,7 @@ func (a *App) saveDoc(d *doc, overwrite bool) bool {
 	}
 	if err != nil {
 		if errors.Is(err, fileobs.ErrConditionMismatch) {
-			d.conflict = true
+			d.setDiskStatus(true, d.gone)
 			a.reportConflict(d)
 			return false
 		}
@@ -578,7 +581,7 @@ func (a *App) saveDoc(d *doc, overwrite bool) bool {
 	if fi, err := os.Stat(d.path); err == nil {
 		d.stamp = fileStamp{fi.Size(), fi.ModTime()}
 	}
-	d.gone, d.conflict = false, false
+	d.setDiskStatus(false, false)
 	d.blameKey = ""
 	a.syncBlame(d)
 	if a.root == "" {

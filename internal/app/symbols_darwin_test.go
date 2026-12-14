@@ -5,6 +5,7 @@ package app
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,7 +15,7 @@ func TestSystemSymbolsLoad(t *testing.T) {
 		icons.Refresh, icons.Git, icons.Collapse, icons.Markdown, icons.Related, icons.Chevron, icons.Panel,
 		icons.Hammer, icons.Bell, icons.Gear, icons.Lines, icons.Sparkle, icons.Command, icons.Plus, icons.Trash,
 		icons.Maximize, icons.Restore, icons.Prompt, icons.Link, icons.Check, icons.Key, icons.OpenInTab, icons.Braces}
-	symbols = append(symbols, icons.Inspector, icons.Page, icons.Clock, icons.Question)
+	symbols = append(symbols, icons.RightSidebar, icons.Page, icons.Clock, icons.Question)
 	for _, icon := range symbols {
 		name := symbolName(icon)
 		if name == "" {
@@ -28,14 +29,11 @@ func TestSystemSymbolsLoad(t *testing.T) {
 }
 
 func TestSystemSymbolRendersWithTint(t *testing.T) {
-	old := icons
-	defer useAppIcons(old)
-	set := old
-	set.SystemSymbols = true
-	useAppIcons(set)
-	view := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() {
-			symbolIcon(c, icons.Search, 32, ui.RGB(200, 20, 20))
+	preserveIconThemeSignals(t)
+	nativeProductIcons.Set(true)
+	view := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			symbolIcon(icons.Search, 32, s.RGB(200, 20, 20))
 		})
 	}, 40, 40)
 	img := view.Image()

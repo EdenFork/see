@@ -11,7 +11,15 @@ import (
 )
 
 func enableTerminalPanelBeta(h *harness) {
-	h.a.cfg.SetBetaEnabled(config.BetaTerminalPanel, true)
+	if h.a.cfg.SetBetaEnabled(config.BetaTerminalPanel, true) {
+		h.a.betaSettingChanged(config.BetaTerminalPanel)
+	}
+}
+
+func (h *harness) setTerminalPanel(panel termPanel) {
+	panel.layoutRev = h.a.term.layoutRev
+	h.a.term = panel
+	h.a.term.refreshContent()
 }
 
 func termTabsHarness(t *testing.T) (*harness, *termTab, *termTab) {
@@ -23,7 +31,8 @@ func termTabsHarness(t *testing.T) (*harness, *termTab, *termTab) {
 	p2 := &termPane{id: 2, title: "zsh"}
 	t1 := &termTab{id: 1, root: &termNode{id: 1, pane: p1}, active: p1}
 	t2 := &termTab{id: 2, name: "build server", root: &termNode{id: 2, pane: p2}, active: p2}
-	h.a.term = termPanel{open: true, view: panelTerminal, tabs: []*termTab{t1, t2}, active: t1, focus: p1}
+	h.a.term.tabs, h.a.term.active, h.a.term.focus = []*termTab{t1, t2}, t1, p1
+	h.a.term.setLayout(true, false, panelTerminal)
 	return h, t1, t2
 }
 
@@ -50,6 +59,7 @@ func TestTerminalTabDragBackwardReordersAfterTheBuild(t *testing.T) {
 	t3 := &termTab{id: 3, name: "gamma", root: &termNode{id: 3, pane: p3}, active: p3}
 	t1.name, t2.name = "alpha", "beta"
 	h.a.term.tabs = append(h.a.term.tabs, t3)
+	h.a.term.refreshContent()
 	h.tt.Frame()
 
 	source, ok := h.tt.Find("gamma")
@@ -60,9 +70,9 @@ func TestTerminalTabDragBackwardReordersAfterTheBuild(t *testing.T) {
 	if !ok {
 		t.Fatalf("target terminal tab missing: %v", h.tt.Texts())
 	}
-	h.tt.Press(source.X+source.W/2, source.Y+source.H/2)
-	h.tt.Move(target.X+target.W/2, target.Y+target.H/2)
-	h.tt.Release(target.X+target.W/2, target.Y+target.H/2)
+	h.tt.Press(ui.Point{X: source.X + source.W/2, Y: source.Y + source.H/2}, 0)
+	h.tt.MoveTo(ui.Point{X: target.X + target.W/2, Y: target.Y + target.H/2})
+	h.tt.Release(ui.Point{X: target.X + target.W/2, Y: target.Y + target.H/2})
 	h.tt.Frame()
 
 	want := []*termTab{t3, t1, t2}
@@ -110,7 +120,7 @@ func TestTerminalPanelBetaGateSwitchesLegacyAndRebuiltUI(t *testing.T) {
 	h.open("a.txt")
 	p := &termPane{id: 1, title: "zsh"}
 	tab := &termTab{id: 1, name: "main", root: &termNode{id: 1, pane: p}, active: p}
-	h.a.term = termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p})
 	h.tt.Frame()
 	if _, ok := h.tt.AccessByRole(ui.RoleButton, locales.MsgKillTerminal()); !ok {
 		t.Fatalf("legacy panel missing its right-strip actions: %v", h.tt.AccessAll())
@@ -129,6 +139,65 @@ func TestTerminalPanelBetaGateSwitchesLegacyAndRebuiltUI(t *testing.T) {
 	}
 }
 
+func TestTerminalPanelShortcutsActOnTheTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		beta bool
+	}{
+		{"legacy", false},
+		{"beta", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, writeTree(t, map[string]string{"a.txt": "text"}))
+			d := h.open("a.txt")
+			if tc.beta {
+				enableTerminalPanelBeta(h)
+			}
+			p := &termPane{id: 1, title: "zsh"}
+			tab := &termTab{id: 1, root: &termNode{id: 1, pane: p}, active: p}
+			h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p})
+			h.tt.Frame()
+			if err := h.tt.Focus(locales.MsgHideThePanel()); err != nil {
+				t.Fatal(err)
+			}
+			h.tt.Key(ui.Cmd, ui.KeyW)
+			if len(h.a.term.tabs) != 0 || h.a.term.open {
+				t.Fatalf("Cmd+W did not close the terminal pane: %+v", h.a.term)
+			}
+			if h.a.focus == nil || h.a.focus.active != d.path {
+				t.Fatal("Cmd+W in the terminal closed the editor")
+			}
+		})
+	}
+}
+
+func TestEditorShortcutsReturnAfterTerminalFocus(t *testing.T) {
+	h := newHarness(t, writeTree(t, map[string]string{"a.txt": "text"}))
+	h.open("a.txt")
+	p := &termPane{id: 1, title: "zsh"}
+	tab := &termTab{id: 1, root: &termNode{id: 1, pane: p}, active: p}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p})
+	h.tt.Frame()
+	if err := h.tt.Focus(locales.MsgHideThePanel()); err != nil {
+		t.Fatal(err)
+	}
+	if !h.a.terminalFocused() {
+		t.Fatal("the panel did not have the keyboard")
+	}
+	h.a.requestGroupFocus(h.a.focus)
+	h.tt.Frame()
+	if h.a.terminalFocused() {
+		t.Fatal("the terminal kept the keyboard after the editor took it")
+	}
+	h.tt.Key(ui.Cmd, ui.KeyW)
+	if h.a.focus.active != "" {
+		t.Fatalf("Cmd+W in the editor left %q open", h.a.focus.active)
+	}
+	if !h.a.term.open {
+		t.Fatal("Cmd+W in the editor closed the terminal panel")
+	}
+}
+
 // A tab with one terminal does not repeat the tab in a pane header;
 // headers are for choosing among splits.
 func TestSingleTerminalPaneHasNoRepeatedHeader(t *testing.T) {
@@ -136,7 +205,7 @@ func TestSingleTerminalPaneHasNoRepeatedHeader(t *testing.T) {
 	h.open("a.txt")
 	p := &termPane{id: 1, title: "zsh"}
 	tab := &termTab{id: 1, name: "main", root: &termNode{id: 1, pane: p}, active: p}
-	h.a.term = termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p})
 	enableTerminalPanelBeta(h)
 	h.tt.Frame()
 	if !h.tt.HasText("main") {
@@ -168,7 +237,7 @@ func TestZoomedPaneShowsHiddenPanesChip(t *testing.T) {
 	b := &termPane{id: 2, title: "zsh"}
 	root := &termNode{id: 1, first: &termNode{id: 1, pane: a}, second: &termNode{id: 2, pane: b}, ratio: 50}
 	tab := &termTab{id: 1, root: root, active: b, zoom: b}
-	h.a.term = termPanel{open: true, view: panelTerminal, maximized: true, tabs: []*termTab{tab}, active: tab, focus: b}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, maximized: true, tabs: []*termTab{tab}, active: tab, focus: b})
 	enableTerminalPanelBeta(h)
 	h.tt.Frame()
 	if !h.tt.HasText(locales.MsgTerminalPanesHidden("1")) {
@@ -219,7 +288,7 @@ func TestLegacyTerminalRowShowsAttention(t *testing.T) {
 	h.open("a.txt")
 	p := &termPane{id: 1, title: "agent", attention: true}
 	tab := &termTab{id: 1, root: &termNode{id: 1, pane: p}, active: p}
-	h.a.term = termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab})
 	h.tt.Frame()
 
 	if !findAttentionDot(t, h, "agent") {
@@ -236,7 +305,7 @@ func TestAttentionDotIgnoresNotifySwitch(t *testing.T) {
 	h.open("a.txt")
 	p := &termPane{id: 1, title: "agent", attention: true}
 	tab := &termTab{id: 1, root: &termNode{id: 1, pane: p}, active: p}
-	h.a.term = termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab})
 	h.tt.Frame()
 
 	if !findAttentionDot(t, h, "agent") {
@@ -329,7 +398,7 @@ func TestTabAttentionDotSurvivesHover(t *testing.T) {
 	if !ok {
 		t.Fatalf("tab label missing: %v", h.tt.Texts())
 	}
-	h.tt.Move(title.X+title.W/2, title.Y+title.H/2)
+	h.tt.MoveTo(ui.Point{X: title.X + title.W/2, Y: title.Y + title.H/2})
 	h.tt.Frame()
 
 	closeRect, ok := h.tt.Find(locales.MsgCloseTab())

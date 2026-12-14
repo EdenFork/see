@@ -1,7 +1,7 @@
 {
   "name": "See",
   "identifier": "io.github.wibus-wee.see",
-  "version": "0.3.19.eden",
+  "version": "0.4.0.eden",
   "out": "build",
   "updates": {
     "publicKey": "COMtETdePidUZxjv1+oMeJG63qftu3yUgkBrpI+l7zU=",
@@ -48,5 +48,20 @@
   "i18n": {
     "dir": "locales",
     "source": "en"
+  },
+  "ios": {
+    "minimumSystemVersion": "17.0",
+    "orientations": [
+      "portrait",
+      "landscape"
+    ],
+    "launchScreen": {
+      "background": "#0b0d10",
+      "image": "resources/icon.png"
+    },
+    "infoPlist": {
+      "LSSupportsOpeningDocumentsInPlace": true,
+      "UIFileSharingEnabled": true
+    }
   }
 }

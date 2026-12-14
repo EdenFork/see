@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -124,6 +125,11 @@ func newMultiRootHarnessWithConfig(t *testing.T, root string, cfg *config.Config
 
 func newHarnessWithConfig(t *testing.T, root string, cfg *config.Config) *harness {
 	t.Helper()
+	return newHarnessSized(t, root, cfg, harnessWidth, harnessHeight)
+}
+
+func newHarnessSized(t *testing.T, root string, cfg *config.Config, width, height int) *harness {
+	t.Helper()
 	if cfg.GitAutoFetch == nil {
 		cfg.SetGitAutoFetch(false)
 	}
@@ -145,7 +151,7 @@ func newHarnessWithConfig(t *testing.T, root string, cfg *config.Config) *harnes
 			return h.fc, nil
 		}
 	}
-	h.tt = ui.NewTester(h.a.view, harnessWidth, harnessHeight)
+	h.tt = ui.NewTester(h.a.view, float32(width), float32(height))
 	h.installFeedbackLog()
 	if root != "" {
 		h.a.openWorkspace(root)
@@ -237,12 +243,34 @@ func (h *harness) clearFeedback() { h.feedback = nil }
 
 // treeHas reports whether the file tree shows a row of p.
 func (h *harness) treeHas(p string) bool {
-	for i := range h.a.tree.Rows() {
-		if h.a.tree.Item(i) == p {
-			return true
+	return slices.Contains(h.a.filter.rows, p)
+}
+
+func drawnMenuItems(tt *ui.Tester) []string {
+	var names []string
+	for _, item := range tt.AccessAll() {
+		if !item.Offscreen {
+			switch item.Role {
+			case ui.RoleMenuItem, ui.RoleMenuItemCheckBox, ui.RoleMenuItemRadio:
+				names = append(names, item.Name)
+			}
 		}
 	}
-	return false
+	return names
+}
+
+func clickAtWith(tt *ui.Tester, mods ui.Modifiers, p ui.Point) {
+	tt.Press(p, mods)
+	tt.Release(p)
+}
+
+func clickWith(tt *ui.Tester, mods ui.Modifiers, text string) error {
+	b, ok := tt.Find(text)
+	if !ok {
+		return fmt.Errorf("could not find %q", text)
+	}
+	clickAtWith(tt, mods, ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+	return nil
 }
 
 // settle runs queued results until cond holds, then draws a frame.

@@ -7,7 +7,7 @@
 [![Tests](https://img.shields.io/github/actions/workflow/status/wibus-wee/see/test.yml?branch=main&style=flat-square&label=tests)](https://github.com/wibus-wee/see/actions/workflows/test.yml)
 [![Go version](https://img.shields.io/github/go-mod/go-version/wibus-wee/see?style=flat-square)](go.mod)
 
-See is a desktop app for reading source code. Open a folder and you get its tree, tabs, search, symbols, diffs, and a terminal in one window — written in Go and built with [MyGo](https://github.com/egoist/mygo), drawn natively, with no web view in the stack.
+See is a native app for reading source code, on the desktop and on iPhone. Open a folder and you get its tree, tabs, search, symbols, diffs, and a terminal in one window — written in Go and built with [MyGo](https://github.com/egoist/mygo), drawn natively, with no web view in the stack.
 
 
 <picture>
@@ -51,6 +51,21 @@ go tool mygo build
 Output goes to `build/`, as configured in [`mygo.json`](./mygo.json). On macOS, `build/darwin-<arch>/` contains `See.app` and a DMG. MyGo also packages the terminal's native library and application resources; the first build may download that library.
 
 Use `go tool mygo build -platform darwin/universal` for a universal macOS build, or `go tool mygo build -h` for other targets and signing options. Creating a DMG and signing a macOS app require macOS. To compile a standalone executable for local use instead, run `go build -o see .` and start it with `./see /path/to/project`.
+
+### iPhone and iPad
+
+See builds for iOS 17 and later. The phone layout is its own: a welcome screen, then **Files**, **Search**, **Tabs**, and **More** across the bottom; a folder opens one level at a time, and a file opens full screen to read or edit. **Save** writes the file, and going back saves changes first. Search runs in the app, so it needs no `rg` on the phone.
+
+Open a folder from Files. A project kept in **On My iPhone → See** is there on the next launch; a folder picked from another app's storage is available for the session, because iOS gives the app access for as long as it runs. The terminal, Git review, and language servers need programs the app cannot start on a phone, so those parts of the desktop app are left out.
+
+```sh
+go tool mygo dev -platform ios                    # the booted simulator
+go tool mygo dev -platform ios -device <name>     # a connected iPhone
+go tool mygo build -platform ios/simulator        # See.app for the simulator
+go tool mygo build -platform ios                  # a signed .ipa
+```
+
+`make ios` and `make ios-build` wrap the simulator commands. `mygo doctor` checks Xcode, the iOS SDK, simulators, signing identities, and provisioning profiles. Device and App Store builds need an Apple developer team and a profile for `io.github.wibus-wee.see`; the simulator does not.
 
 `make install` packages the app and installs it on this machine — the bundle in `/Applications` on macOS, `~/.local` on Linux — and `make install-dev` does the same for a build with the Dev pane. Quit See first: it replaces the installed copy. MyGo has no install command of its own, and the `install.sh` that `mygo build` writes next to the macOS bundle installs the latest released version rather than the local build.
 
@@ -199,8 +214,6 @@ Use **F8** / **Shift+F8** or **Next Problem** / **Previous Problem** in the comm
 
 Use **Next Method** / **Previous Method** to move the caret to the name of the next or previous function, method or constructor in the current file, as JetBrains IDEs do. The shortcuts are **Ctrl+Option+↓/↑** on macOS and **Alt+↓/↑** on Windows and Linux, which replace the editor's move-line keys there. Navigation uses the language server's document symbols, stops at the first and last declaration, and waits for fresh symbols after edits.
 
-Drag a navigator view, such as **Outline**, from the left sidebar onto the right sidebar. See adds it as a tab beside **File**, **History**, and **Quick Help**; the left sidebar selects the next available view. To move it back, select the moved view again in the left sidebar.
-
 Use **Search File Symbols** or type `@` in Open Quickly to list declarations in the current text file. Type after `@` to filter names, then select a result to jump to it. This uses the file’s language server and requires workspace trust. Results refresh when the active file or buffer changes.
 
 Use **Related Items** in the editor jump bar, or **Find References** and **Find Callers** in the command palette, to move between locations. Callers uses the language server's incoming call hierarchy, so availability depends on the server.
@@ -225,6 +238,7 @@ These are the macOS shortcuts; on other platforms, use Ctrl in place of Cmd. The
 | Replace in workspace | Cmd+Shift+H |
 | Go to line / column | Ctrl+G |
 | Toggle sidebar | Cmd+B or Cmd+0 |
+| Toggle right sidebar | Alt+Cmd+B |
 | Reveal in Project | Cmd+Shift+J |
 | Open Markdown preview | Cmd+Shift+V |
 | Go to definition | F12 |

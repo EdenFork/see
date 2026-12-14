@@ -2,6 +2,15 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.4.0.eden
+
+- 基于 MyGo 1.0 信号式保留视图重构桌面端界面；Beta 功能中的 Mermaid 预览已移除，已保存的编辑器字体平滑设置在 MyGo 1.0 下不再改变渲染效果。— [Wibus Wu，#272](https://github.com/wibus-wee/see/pull/272)
+- 右侧边栏改为类似 VS Code 的可停靠侧栏：支持将导航视图拖入并保留为持久标签页，快捷键改为 `⌘⌥B` 开关（切换书签移至 `⇧⌥⌘B`）。— [devin-ai-integration，#278](https://github.com/wibus-wee/see/pull/278)
+- 在「设置 → 外观」中新增侧边栏密度预设，支持自定义侧边栏文字大小与行高；设置窗口默认尺寸加大，展示密度预览和自定义控件更充裕。— [Wibus Wu，#285](https://github.com/wibus-wee/see/pull/285)、[#286](https://github.com/wibus-wee/see/pull/286)
+- 新增 iPhone / iPad 移动端界面，支持欢迎页、文件浏览、应用内搜索、打开标签页及基础编辑设置。— [Wibus Wu，#281](https://github.com/wibus-wee/see/pull/281)
+- 优化编辑器与交互体验：编辑文档注释（含折行注释）时代码行保持原地不跳动；支持鼠标前进/后退侧键浏览阅读历史且不抢占终端输入；大体积 Git 差异计算移出 UI 线程以保持提交详情与分支对比流畅。— [OiAnthony，#283](https://github.com/wibus-wee/see/pull/283)、[Dawn Xi，#280](https://github.com/wibus-wee/see/pull/280)、[devin-ai-integration，#275](https://github.com/wibus-wee/see/pull/275)
+- 修复多项界面细节：恢复终端聚焦时的分屏、关闭、缩放、清屏与切标签快捷键；切换图标主题后立即重绘界面与文件图标；固定侧边栏宽度并在显隐时不再滑动；欢迎窗口打开时不再默认聚焦按钮。— [devin-ai-integration，#273](https://github.com/wibus-wee/see/pull/273)、[#274](https://github.com/wibus-wee/see/pull/274)、[#276](https://github.com/wibus-wee/see/pull/276)、[#277](https://github.com/wibus-wee/see/pull/277)
+
 ## 0.3.19.eden
 
 - 单独打开文件时，See 使用独立编辑布局。文档和终端里的本地文件链接支持行号范围，点开即可跳转并选中对应代码。— [Wibus Wu，#266](https://github.com/wibus-wee/see/pull/266)、[#269](https://github.com/wibus-wee/see/pull/269)
@@ -44,6 +53,35 @@ User-facing changes are grouped by release. Earlier releases are documented on t
 - 在工具栏或按 `Cmd+Shift+L` 打开 Git 日志。修复合并历史中的重复轨道，工作区改动支持在目录树与平铺列表之间切换。
 - 终端默认沿用原面板，可在「设置 → Beta 功能」中开启带标签页和分屏的「新终端面板」。修复终端内 Esc 和行首、行尾编辑快捷键的传递。
 - 十六进制视图支持分段读取、搜索和复制大文件。保存时会检测磁盘上的并发改动，避免覆盖其他程序刚写入的内容。
+
+## 0.4.0
+
+### Added
+
+- Run See on iPhone and iPad, with a phone shell for the welcome screen, Files, in-process Search, open Tabs, and the essential editor settings; read, edit, and save files in a folder, and come back to the same folder on the next launch when it lives in See's Documents. — by [@wibus-wee](https://github.com/wibus-wee) in [#281](https://github.com/wibus-wee/see/pull/281)
+- Open a file without its folder in a standalone document window, with the active file in the toolbar and jump bar instead of an empty workspace root. — by [@wibus-wee](https://github.com/wibus-wee) in [#266](https://github.com/wibus-wee/see/pull/266)
+
+### Changed
+
+- Rebuild the desktop interface on MyGo 1.0's retained, signal-based views. — by [@wibus-wee](https://github.com/wibus-wee) in [#272](https://github.com/wibus-wee/see/pull/272)
+- Require GTK 4.14 or later on Linux (Ubuntu 24.04+); the beta Mermaid preview is removed, and the saved editor font-smoothing setting no longer changes rendering under MyGo 1.0. — by [@wibus-wee](https://github.com/wibus-wee) in [#272](https://github.com/wibus-wee/see/pull/272)
+- Treat the right pane as a VS Code-style right sidebar: drag navigator views into it as persistent tabs and toggle it with Cmd+Alt+B; Toggle Bookmark moves to Shift+Alt+Cmd+B. — by [@devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) in [#278](https://github.com/wibus-wee/see/pull/278)
+
+### Fixed
+
+- Keep code in place as the caret moves into and out of documentation comments, including wrapped comments. — by [@OiAnthony](https://github.com/OiAnthony) in [#283](https://github.com/wibus-wee/see/pull/283)
+- Navigate reading history with the mouse Back and Forward side buttons without stealing terminal input. — by [@xixijay1988](https://github.com/xixijay1988) in [#280](https://github.com/wibus-wee/see/pull/280)
+- Keep Ctrl+W closing the current tab on Windows instead of letting the native window menu close the window first. — by [@xixijay1988](https://github.com/xixijay1988) in [#271](https://github.com/wibus-wee/see/pull/271)
+- Keep large Git diff work off the UI thread and bound large embedded patches, so commit details and branch comparisons stay responsive. — by [@devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) in [#275](https://github.com/wibus-wee/see/pull/275)
+- Restore terminal split, close, zoom, clear, and tab-switching shortcuts while a terminal is focused, without capturing editor shortcuts after focus returns. — by [@devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) in [#277](https://github.com/wibus-wee/see/pull/277)
+- Repaint product and file icons when their theme settings change. — by [@devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) in [#276](https://github.com/wibus-wee/see/pull/276)
+- Open the welcome window without focusing **New File** or showing its shortcut tooltip before keyboard navigation. — by [@devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) in [#273](https://github.com/wibus-wee/see/pull/273)
+- Keep the sidebar still: its width no longer changes with the selected navigator, and showing or hiding it no longer slides it. — by [@devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) in [#274](https://github.com/wibus-wee/see/pull/274)
+- Jump to and select line ranges in document file links and terminal file URLs. — by [@wibus-wee](https://github.com/wibus-wee) in [#269](https://github.com/wibus-wee/see/pull/269)
+- Open the config file in a See editor tab from Settings → Advanced and show the actual data folder path. — by Wibus Wu
+- Match Find results and Call Hierarchy rows to the file tree's row height and font size. — by [@wibus-wee](https://github.com/wibus-wee) in [#262](https://github.com/wibus-wee/see/pull/262)
+- Keep the right sidebar fully visible when split editors or the bottom panel run out of horizontal space. — by [@wibus-wee](https://github.com/wibus-wee) in [#263](https://github.com/wibus-wee/see/pull/263)
+- Toggle the right sidebar independently in each window and restore its visibility, width, and selected tab when reopening a workspace. — by [@wibus-wee](https://github.com/wibus-wee) in [#268](https://github.com/wibus-wee/see/pull/268)
 
 ## 0.3.19
 

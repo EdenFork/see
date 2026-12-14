@@ -93,7 +93,7 @@ func (a *App) captureSession() {
 		n := a.rightNavigator
 		rightNavigator = &n
 	}
-	workspace := config.Workspace{Layout: snapshot(a.layout), SidebarHidden: a.sidebarOff, Navigator: a.navigator, RightNavigator: rightNavigator, ChangesClosed: a.git.changesClosed, StashesClosed: a.git.stashesClosed, HistoryClosed: a.git.historyClosed, GitSplit: a.git.split, GitLogSplit: a.git.logSplit, WindowWidth: a.windowWidth, WindowHeight: a.windowHeight, Bookmarks: a.sessionBookmarks()}
+	workspace := config.Workspace{Layout: snapshot(a.layout), SidebarHidden: a.sidebarOff.Get(), Navigator: a.navigator.Get(), RightNavigator: rightNavigator, ChangesClosed: a.git.changesClosed, StashesClosed: a.git.stashesClosed, HistoryClosed: a.git.historyClosed, GitSplit: a.git.split, GitLogSplit: a.git.logSplit, WindowWidth: a.windowWidth, WindowHeight: a.windowHeight, Bookmarks: a.sessionBookmarks()}
 	if a.workspaceChanged {
 		workspace.Folders = savedWorkspaceFolders(a.workspaceFolders)
 	}
@@ -106,8 +106,8 @@ func (a *App) captureSession() {
 		a.mergeStandaloneSession(workspace)
 		return
 	}
-	inspector := a.inspector.layout
-	workspace.Inspector = &inspector
+	rightSidebar := a.rightSidebar.layout
+	workspace.RightSidebar = &rightSidebar
 	if len(workspace.Folders) == 0 && !a.workspaceChanged && !a.isCodeWorkspace() {
 		workspace.Folders = slices.Clone(a.cfg.Workspaces[a.workspaceID].Folders)
 	}
@@ -219,20 +219,21 @@ func (a *App) restoreSession() {
 	if s.RightNavigator != nil && *s.RightNavigator >= navFiles && *s.RightNavigator <= navBookmarks {
 		a.rightNavigator = *s.RightNavigator
 	}
-	if s.Inspector != nil {
-		a.inspector.layout = *s.Inspector
+	if s.RightSidebar != nil {
+		a.rightSidebar.layout = *s.RightSidebar
 	} else if a.rightNavigator != navNone {
-		a.inspector.layout.Open = true
-		a.inspector.layout.Tab = inspectorNavigatorTab
+		a.rightSidebar.layout.Open = true
+		a.rightSidebar.layout.Tab = rightSidebarNavigatorTab
 	}
+	bumpGitView(a.rightSidebarLayoutRev)
 	if s.Layout == nil {
 		return
 	}
 	a.restoringSession = true
 	defer func() { a.restoringSession = false }()
-	a.sidebarOff = s.SidebarHidden
+	a.sidebarOff.Set(s.SidebarHidden)
 	if s.Navigator >= navFiles && s.Navigator <= navBookmarks {
-		a.navigator = s.Navigator
+		a.navigator.Set(s.Navigator)
 	}
 	a.git.changesClosed, a.git.stashesClosed, a.git.historyClosed, a.git.split, a.git.logSplit = s.ChangesClosed, s.StashesClosed, s.HistoryClosed, s.GitSplit, s.GitLogSplit
 	a.openRestoredTerminals(s)
@@ -265,7 +266,7 @@ func (a *App) restoreSession() {
 				a.restoreDiffTab(g, *tab.Diff)
 				continue
 			}
-			if !filepath.IsAbs(tab.Path) || (tab.PreviewTab && !a.hasRenderedPreview(tab.Path)) {
+			if !filepath.IsAbs(tab.Path) || (tab.PreviewTab && !isMarkdown(tab.Path)) {
 				continue
 			}
 			// A stored path is input like any other: the file may have been
@@ -319,7 +320,7 @@ func (a *App) restoreSession() {
 			} else {
 				a.openIn(g, path, goTo{pos: &pos, folds: tab.Folds})
 			}
-			if tab.MarkdownPreview && a.hasRenderedPreview(path) {
+			if tab.MarkdownPreview && isMarkdown(path) {
 				if g.markdownPreview == nil {
 					g.markdownPreview = map[string]bool{}
 				}
@@ -477,6 +478,8 @@ func (a *App) loadPendingTabs(repo bool) {
 				message git.Message
 				out     []byte
 				view    gitChangeView
+				state   *editor.DiffState
+				nv      *gitDiffTab
 				err     error
 			)
 			switch {
@@ -491,12 +494,17 @@ func (a *App) loadPendingTabs(repo bool) {
 				if err == nil && view.file.OldName == "" && view.file.NewName == "" {
 					err = errors.New("no text diff")
 				}
+				if err == nil {
+					state = a.newGitChangeState(view, 0)
+				}
 			}
-			var patches []editor.FilePatch
 			if err == nil && v.hash != "" && v.commit == nil {
+				var patches []editor.FilePatch
 				patches, err = editor.ParsePatch(string(out))
 				if err == nil && (len(patches) == 0 || patches[0].Binary) {
 					err = errors.New("no text diff")
+				} else if err == nil {
+					nv = a.newGitDiffTab(patches[0], v.name, v.staged)
 				}
 			}
 			a.post.Post(func() {
@@ -513,13 +521,16 @@ func (a *App) loadPendingTabs(repo bool) {
 					v.commit.commit, v.commit.details, v.commit.loading = cm, details, false
 					v.commit.message = message
 				} else if v.change {
-					a.setGitChangeView(v, view, 0)
+					a.setGitChangeViewState(v, view, state)
 				} else {
-					nv := a.newGitDiffTab(patches[0], v.name, v.staged)
 					v.state, v.patch = nv.state, nv.patch
 				}
 				for _, g := range a.groups() {
-					if g == a.focus && g.diffs[p.key] == v && g.active == p.key {
+					if g.diffs[p.key] != v {
+						continue
+					}
+					g.touch()
+					if g == a.focus && g.active == p.key {
 						if f := a.tabFile(g, p.key); f != "" {
 							a.revealInTree(f)
 						}

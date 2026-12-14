@@ -15,15 +15,15 @@ func TestFilterSavesOpenFolders(t *testing.T) {
 	root := t.TempDir()
 	keep := filepath.Join(root, "keep")
 	docs := filepath.Join(root, "docs")
-	a := &App{root: root, quick: quickOpen{files: []string{"docs/Guide.md", "keep/a.go"}}}
-	a.tree.Open.Add(keep)
+	a := &App{root: root, treeOpen: ui.NewSet[string](), quick: quickOpen{files: []string{"docs/Guide.md", "keep/a.go"}}}
+	a.treeOpen.Add(keep)
 
 	a.filter.query = "guide"
 	a.syncFilter()
 	if !a.filtering() || a.filter.tree == nil {
 		t.Fatalf("filter did not build: %+v", a.filter)
 	}
-	if !a.tree.Open.Has(docs) {
+	if !a.treeOpen.Has(docs) {
 		t.Error("a matching folder did not open")
 	}
 
@@ -32,17 +32,17 @@ func TestFilterSavesOpenFolders(t *testing.T) {
 	if a.filtering() || a.filter.tree != nil {
 		t.Errorf("filter did not clear: %+v", a.filter)
 	}
-	if !a.tree.Open.Has(keep) {
+	if !a.treeOpen.Has(keep) {
 		t.Error("the folders open before filtering did not come back")
 	}
-	if a.tree.Open.Has(docs) {
+	if a.treeOpen.Has(docs) {
 		t.Error("a folder the filter opened stayed open")
 	}
 }
 
 func TestFilterHidesConfiguredNames(t *testing.T) {
 	root := t.TempDir()
-	a := &App{root: root, cfg: config.Load(""), quick: quickOpen{files: []string{".DS_Store", "docs/.DS_Store", "docs/visible.txt"}}}
+	a := &App{root: root, cfg: config.Load(""), treeOpen: ui.NewSet[string](), quick: quickOpen{files: []string{".DS_Store", "docs/.DS_Store", "docs/visible.txt"}}}
 	a.filter.query = ".DS_Store"
 	a.syncFilter()
 	if a.filter.matches != 0 {
@@ -73,14 +73,14 @@ func TestHiddenNamePatternSettings(t *testing.T) {
 	if h.treeHas(filepath.Join(root, "Game.csproj")) {
 		t.Fatal("existing single-line rule did not hide the project file")
 	}
-	settings := ui.NewTester(func(c *ui.Context) {
-		card(c, func() { h.a.hiddenNamePatternRow(c) })
+	settings := ui.NewTester(func() {
+		card(func() { h.a.hiddenNamePatternRow() })
 	}, 620, 100)
 	field, ok := settings.AccessByRole(ui.RoleTextField, locales.HiddenNamePattern())
 	if !ok {
 		t.Fatal("missing hidden name pattern field")
 	}
-	settings.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	settings.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	settings.Key(ui.Cmd, ui.KeyA)
 	settings.Type(`\.csproj$`)
 	settings.Key(0, ui.KeyEnter)
@@ -107,6 +107,7 @@ func TestHiddenNamePatternSettings(t *testing.T) {
 	}
 	h.a.quick.files = []string{"build12/file.txt", "build1/file.txt"}
 	h.a.filter.query = "file.txt"
+	h.a.filter.refreshView()
 	h.tt.Frame()
 	if h.a.filter.matches != 1 || h.a.filter.roots[0] != filepath.Join(root, "build1") {
 		t.Fatalf("filtered tree shows %v", h.a.filter.roots)
@@ -164,6 +165,7 @@ func TestMultiRootTreeFilterCombinesHiddenNamesAndWorkspaceExcludes(t *testing.T
 	a := &App{
 		root:             first,
 		cfg:              cfg,
+		treeOpen:         ui.NewSet[string](),
 		workspaceFolders: []workspace.Folder{{Path: first}, {Path: second}},
 		workspaceSettings: workspace.Settings{
 			FilesExclude: map[string]bool{"generated/**": true},

@@ -2,10 +2,12 @@ package app
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 
 	"see/internal/doccomment"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -14,14 +16,9 @@ type readerCache struct {
 	version       uint64
 	language      string
 	blocks        []doccomment.Block
-	font          ui.Font
-	muted, accent ui.Color
-	layouts       map[int]readerLayout
-}
-
-type readerLayout struct {
-	spans []ui.Span
-	width float32
+	font          editor.Font
+	muted, accent s.Color
+	spans         map[int][]ui.Span
 }
 
 type readerSpan struct {
@@ -109,84 +106,133 @@ func readerBlockRaw(block doccomment.Block, selections []editor.Selection) bool 
 	return false
 }
 
-func mergeReaderReplacements(colors, reader []editor.Replacement) []editor.Replacement {
-	out := append([]editor.Replacement(nil), colors...)
-	for _, r := range reader {
-		overlap := false
-		for _, c := range colors {
-			if r.Start < c.End && c.Start < r.End {
-				overlap = true
-				break
-			}
-		}
-		if !overlap {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-func (a *App) readerReplacements(c *ui.Context, d *doc, st *editor.State) []editor.Replacement {
+func (a *App) paintReader(p *ui.Painter, bounds ui.Rect, d *doc, st *editor.State, colors []editor.Replacement) {
 	if a.cfg.HideDocComments || d.buf.Language() == nil {
-		return nil
+		return
 	}
 	language := d.buf.Language().Name
-	if d.readerCache == nil || d.readerCache.version != d.buf.Version() || d.readerCache.language != language {
-		d.readerCache = &readerCache{version: d.buf.Version(), language: language, blocks: doccomment.Parse(d.buf.String(), language)}
-	}
-	blocks := d.readerCache.blocks
 	cache := d.readerCache
-	muted := c.Theme().Text.Alpha(0.72)
-	if cache.layouts == nil || cache.font != st.Font || cache.muted != muted || cache.accent != c.Theme().Accent {
-		cache.font, cache.muted, cache.accent = st.Font, muted, c.Theme().Accent
-		cache.layouts = make(map[int]readerLayout)
+	if cache == nil || cache.version != d.buf.Version() || cache.language != language {
+		cache = &readerCache{version: d.buf.Version(), language: language, blocks: doccomment.Parse(d.buf.String(), language)}
+		d.readerCache = cache
 	}
+	if len(cache.blocks) == 0 {
+		return
+	}
+	if count, _ := st.FindMatches(); count > 0 {
+		return // Keep matches on the original text visible during Find.
+	}
+	muted, accent := s.Palette.Text.Alpha(0.72), s.Palette.Accent
+	if cache.spans == nil || cache.font != st.Font || cache.muted != muted || cache.accent != accent {
+		cache.font, cache.muted, cache.accent = st.Font, muted, accent
+		cache.spans = make(map[int][]ui.Span)
+	}
+	fontSize, lineHeight := st.Font.Size, st.LineHeight
+	if fontSize <= 0 {
+		fontSize = 13
+	}
+	if lineHeight <= 0 {
+		lineHeight = 1.5
+	}
+	attrs := s.Of(s.FontSize(fontSize), s.LineHeight(lineHeight))
+	track := float32(0)
+	if !st.NoScrollbars {
+		track = st.Scrollbar.Resolve(p.Theme()).TrackWidth
+	}
+	textX := bounds.X + st.TextX()
+	clip := ui.Rect{X: textX - 4, Y: bounds.Y, W: bounds.X + bounds.W - track - textX + 4, H: bounds.H}
+	if clip.W <= 0 {
+		return
+	}
+	scroll, snap := st.ScrollY(), d.buf.Snapshot()
+	first, last := st.VisibleLines()
+	offset := snap.LineStart(first)
 	sels := st.Selections()
-	var replacements []editor.Replacement
-	for _, block := range blocks {
+	if !st.Focused() && len(sels) == 1 && sels[0].Anchor == sels[0].Head {
+		sels = nil
+	}
+	for _, block := range cache.blocks[sort.Search(len(cache.blocks), func(i int) bool { return cache.blocks[i].End >= offset }):] {
+		startLine := snap.LineOf(block.Start)
+		if startLine > last {
+			break
+		}
 		if readerBlockRaw(block, sels) {
 			continue
 		}
-		for _, line := range block.Lines {
-			if line.End <= line.Start {
-				continue
+		lineText := snap.Line(startLine)
+		indent := len(lineText) - len(strings.TrimLeft(lineText, " \t"))
+		railX := textX - st.ScrollX()
+		if indent > 0 {
+			if caret, ok := st.Rect(block.Start + indent); ok {
+				railX = bounds.X + caret.X
 			}
-			if line.Hidden {
-				replacements = append(replacements, editor.Replacement{Start: line.Start, End: line.End})
-				continue
-			}
-			layout, ok := cache.layouts[line.Start]
-			if !ok {
-				var spans []ui.Span
-				for _, part := range readerSpans(line.Text) {
-					span := ui.Span{Text: part.text, Size: st.Font.Size, Color: muted, Italic: part.italic}
-					if span.Size <= 0 {
-						span.Size = 13
-					}
-					if part.bold {
-						span.Weight = 600
-					}
-					if part.link {
-						span.Color = c.Theme().Accent
-					}
-					if part.code {
-						span.Font = st.Font.Family
-						if span.Font == "" {
-							span.Font = "monospace"
-						}
-						span.Background = c.Theme().Text.Alpha(0.06)
-						span.Radius = 2
-					}
-					spans = append(spans, span)
-				}
-				width, _ := ui.ShapeRichText(spans, ui.Font{Size: st.Font.Size}, 0).Size()
-				layout = readerLayout{spans: spans, width: max(1, width)}
-				cache.layouts[line.Start] = layout
-			}
-			replacements = append(replacements, editor.Replacement{Start: line.Start, End: line.End, Width: layout.width, Interactive: true, Label: strings.TrimSpace(line.Text), Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
-				e.Cursor(ui.CursorText).OnClick(func() { st.SetSelections(editor.Selection{Anchor: r.Start, Head: r.Start}) }).Children(func() { ui.RichText(c, layout.spans...).FontSize(st.Font.Size) })
-			}})
 		}
+		p.Clip(clip, 0, func() {
+			for _, line := range block.Lines {
+				row := snap.LineOf(line.Start)
+				if row < first || row > last {
+					continue
+				}
+				y := bounds.Y + float32(st.LineTop(row)-scroll)
+				height := float32(st.LineTop(row+1) - st.LineTop(row))
+				if height <= 0 {
+					continue
+				}
+				// A swatch is an interactive element on top of the source row.
+				color := sort.Search(len(colors), func(i int) bool { return colors[i].Start >= line.Start })
+				if color == len(colors) || colors[color].Start >= line.End {
+					p.Fill(ui.Rect{X: clip.X, Y: y, W: clip.W, H: height}, st.Theme.Background, 0)
+					if line.Text != "" {
+						x := railX + 10
+						width := float32(0)
+						if st.SoftWrap {
+							width = max(fontSize*4, clip.X+clip.W-4-x)
+							if st.WrapColumn > 0 {
+								width = min(width, float32(st.WrapColumn)*fontSize*0.6)
+							}
+						}
+						spans := cache.lineSpans(line, fontSize)
+						layout := ui.ShapeRichText(spans, attrs, width)
+						if layout.Height > height {
+							// The source owns the row heights, including when it wraps.
+							p.Transform(ui.Matrix{A: 1, D: height / layout.Height, Y: y}, func() {
+								p.TextSpans(layout, spans, x, 0, muted)
+							})
+						} else {
+							p.TextSpans(layout, spans, x, y+(min(height, fontSize*lineHeight)-layout.Lines[0].Height)/2, muted)
+						}
+					}
+				}
+				p.Fill(ui.Rect{X: railX, Y: y, W: 2, H: height}, s.Palette.Text.Alpha(0.42), 0)
+			}
+		})
 	}
-	return replacements
+}
+
+func (c *readerCache) lineSpans(line doccomment.Line, fontSize float32) []ui.Span {
+	if spans, ok := c.spans[line.Start]; ok {
+		return spans
+	}
+	parts := readerSpans(line.Text)
+	spans := make([]ui.Span, 0, len(parts))
+	for _, part := range parts {
+		color := c.muted
+		if part.link {
+			color = c.accent
+		}
+		look := s.Of(s.FontSize(fontSize), s.TextColor(color), s.Italic(part.italic))
+		if part.bold {
+			look = s.Of(look, s.FontWeight(600))
+		}
+		if part.code {
+			family := c.font.Family
+			if family == "" {
+				family = "monospace"
+			}
+			look = s.Of(look, s.Font(family), s.Background(s.Palette.Text.Alpha(0.06)), s.Radius(2))
+		}
+		spans = append(spans, ui.Span{Text: part.text, Style: look})
+	}
+	c.spans[line.Start] = spans
+	return spans
 }

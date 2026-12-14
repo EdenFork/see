@@ -1,10 +1,14 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"see/internal/git"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // The Git log opens as a tab of its own, once: the commits in rows over
@@ -30,10 +34,10 @@ func TestGitLogShowsCommitsAndTheirDiffs(t *testing.T) {
 		t.Fatalf("chose %q, not the newest commit", v.selected)
 	}
 
-	v.query = "side"
+	v.query.Set("side")
 	h.tt.Frame()
 	if h.tt.HasText("first") || !h.tt.HasText("Add B on the side") {
-		t.Fatalf("filtered on %q: %q", v.query, h.tt.Texts())
+		t.Fatalf("filtered on %q: %q", v.query.Peek(), h.tt.Texts())
 	}
 
 	if err := h.tt.Click("Add B on the side"); err != nil {
@@ -46,6 +50,9 @@ func TestGitLogShowsCommitsAndTheirDiffs(t *testing.T) {
 	if len(d.files) != 1 || d.files[0].path != "b.go" || d.files[0].diff == nil {
 		t.Fatalf("files %+v, err %q", d.files, d.err)
 	}
+	if !d.files[0].diff.FitContent {
+		t.Fatal("small embedded diff no longer fits its content")
+	}
 	if !h.tt.HasText("b.go") || !h.tt.HasText("1 file changed") {
 		t.Fatalf("the commit shows %q", h.tt.Texts())
 	}
@@ -53,6 +60,32 @@ func TestGitLogShowsCommitsAndTheirDiffs(t *testing.T) {
 	// It is not a file to read again in the next session.
 	if spec := diffTabSpec(h.a.focus.diffs[gitLogTab]); spec != nil {
 		t.Fatalf("kept %+v", spec)
+	}
+}
+
+func TestGitLogLargeCommitDiffUsesBoundedViewport(t *testing.T) {
+	root := gitRepo(t, map[string]string{"big.txt": "small\n"})
+	var text strings.Builder
+	for i := 0; i < largeDiffMaxLines+1; i++ {
+		text.WriteString("line\n")
+	}
+	writeFile(t, root, "big.txt", text.String())
+	gitRun(t, root, "add", ".")
+	gitRun(t, root, "commit", "-qm", "large")
+
+	h := newHarness(t, root)
+	h.a.cfg.SoftWrap = true
+	h.readGit()
+	h.a.openGitLog()
+	h.settle(func() bool { return !h.a.git.history.loading })
+	v := h.a.focus.diffs[gitLogTab].log
+	h.settle(func() bool { return v.detail != nil && !v.detail.loading })
+	if len(v.detail.files) != 1 || v.detail.files[0].diff == nil {
+		t.Fatalf("files %+v, err %q", v.detail.files, v.detail.err)
+	}
+	d := v.detail.files[0].diff
+	if d.FitContent || d.Inline != editor.DiffInlineNone || d.Wrap {
+		t.Fatalf("large embedded diff FitContent=%v Inline=%v Wrap=%v", d.FitContent, d.Inline, d.Wrap)
 	}
 }
 
@@ -92,9 +125,9 @@ func TestGitLogSplitDrags(t *testing.T) {
 		t.Fatalf("no list of commits: %q", h.tt.Texts())
 	}
 	x, y := list.X+list.W/2, list.Y+list.H+1
-	h.tt.Press(x, y)
-	h.tt.Move(x, y+120)
-	h.tt.Release(x, y+120)
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: y + 120})
+	h.tt.Release(ui.Point{X: x, Y: y + 120})
 	h.tt.Frame()
 	if h.a.git.logSplit <= 45 {
 		t.Fatalf("split %v after dragging the bar down", h.a.git.logSplit)
