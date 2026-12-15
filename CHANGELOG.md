@@ -2,6 +2,10 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.4.1.eden
+
+- 修复在 Finder 或终端删除 `.gitignore` 等被忽略目录内的文件或子目录后侧边栏不刷新的问题：已展开的被忽略目录按需开启非递归监听，折叠或移除时自动释放，重新展开时补刷变更；点开已删除的子目录时自动清理并回刷父目录，不再停留在「无法读取此文件夹」的报错行。
+
 ## 0.4.0.eden
 
 - 基于 MyGo 1.0 信号式保留视图重构桌面端界面；Beta 功能中的 Mermaid 预览已移除，已保存的编辑器字体平滑设置在 MyGo 1.0 下不再改变渲染效果。— [Wibus Wu，#272](https://github.com/wibus-wee/see/pull/272)
