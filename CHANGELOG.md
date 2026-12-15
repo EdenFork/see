@@ -2,6 +2,10 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.4.2.eden
+
+- 修复文件树拖拽容易意外复制目录的问题：树内拖放默认改为移动并弹出确认框（默认聚焦「取消」），仅在按住 `Option` 时才执行复制；收紧落点至合法目录行与单根项目标题行，落在文件行、空白处、自身、原父目录或子目录时不再触发复制或移动，多根工作区根目录也不再允许被拖出；移动后同步更新已打开的标签页、缓冲区与目录展开状态。
+
 ## 0.4.1.eden
 
 - 修复在 Finder 或终端删除 `.gitignore` 等被忽略目录内的文件或子目录后侧边栏不刷新的问题：已展开的被忽略目录按需开启非递归监听，折叠或移除时自动释放，重新展开时补刷变更；点开已删除的子目录时自动清理并回刷父目录，不再停留在「无法读取此文件夹」的报错行。
