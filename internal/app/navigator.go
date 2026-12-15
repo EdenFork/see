@@ -232,15 +232,13 @@ func (a *App) navigatorBar() {
 }
 
 func (a *App) projectNavigator() {
-	// The tree's folder rows take drops before this root target.
+	// External file drops on empty areas copy into the workspace root;
+	// internal tree drags only land on explicit folder rows (or the single-root
+	// heading) so dropping over a file row or blank space never duplicates a
+	// folder into the root.
 	container := ui.Column().Style(style.Grow(1), style.Width(style.Fill))
 
 	container.OnFileDrop(func(paths []string) { a.copyInto(a.root, paths) })
-	container.OnDrop(func(v *tabDrag, _ ui.Point) {
-		if v.from == nil && v.change == nil {
-			a.copyInto(a.root, []string{v.path})
-		}
-	})
 	container.Children(func() {
 		a.filter.initView()
 		ui.Dynamic(func() {
@@ -299,41 +297,80 @@ func (a *App) projectNavigatorContent() {
 
 // treeHeading is the navigator's title, with the filter count and tree actions.
 func (a *App) treeHeading() {
-	ui.Row().Style(style.Width(style.Fill), style.Padding(navigatorContentTop, 12, 4, sidebarInset+6), style.Gap(6), style.Align(style.Center)).Children(func() {
-		if a.isCodeWorkspace() || len(a.workspaceFolders) > 1 {
-			symbolIcon(icons.Layers, 15, colors().Muted)
-		} else {
-			folderGlyph(true, 15)
+	ui.Box().Style(style.Width(style.Fill), style.Padding(navigatorContentTop, sidebarInset, 4, sidebarInset)).Children(func() {
+		row := ui.Row().Style(style.Width(style.Fill), style.Padding(2, 2, 2, 6), style.Radius(6), style.Gap(6), style.Align(style.Center))
+		if !a.isCodeWorkspace() && len(a.workspaceFolders) <= 1 && a.root != "" {
+			a.attachTreeFolderDrop(row, a.root)
 		}
-		ui.Text(a.workspaceTitle()).Style(style.FontSize(a.sidebarFontSize), style.FontWeight(500), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1))
-		if a.filtering() {
-			detail := fmt.Sprintf("%d of %d", a.filter.matches, len(a.quick.files))
-			if a.quick.files == nil {
-				detail = locales.MsgFiltering()
+		row.Children(func() {
+			if a.isCodeWorkspace() || len(a.workspaceFolders) > 1 {
+				symbolIcon(icons.Layers, 15, colors().Muted)
+			} else {
+				folderGlyph(true, 15)
 			}
-			ui.Text(detail).Style(style.FontSize(11), style.TextColor(dimColor), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1))
-		}
-		ui.Box().Style(style.Grow(1))
-		if len(a.workspaceFolders) > 0 && a.multiRootWorkspacesEnabled() {
-			glyphButton(icons.Folder, workspaceAddFolderLabel(), workspaceAddFolderLabel(), false, a.find.replacing).OnClick(a.addWorkspaceFolderDialog)
-		}
-		glyphButton(icons.Add, commandLabel("file.new"), locales.MsgNewFileInProject(), false, false).OnClick(func() {
-			a.beginEntry(a.entryTarget(), false)
-		})
-		glyphButton(icons.NewFolder, locales.MsgNewFolder(), locales.MsgNewFolderInProject(), false, false).OnClick(func() {
-			a.beginEntry(a.entryTarget(), true)
-		})
+			ui.Text(a.workspaceTitle()).Style(style.FontSize(a.sidebarFontSize), style.FontWeight(500), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1))
+			if a.filtering() {
+				detail := fmt.Sprintf("%d of %d", a.filter.matches, len(a.quick.files))
+				if a.quick.files == nil {
+					detail = locales.MsgFiltering()
+				}
+				ui.Text(detail).Style(style.FontSize(11), style.TextColor(dimColor), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1))
+			}
+			ui.Box().Style(style.Grow(1))
+			if len(a.workspaceFolders) > 0 && a.multiRootWorkspacesEnabled() {
+				glyphButton(icons.Folder, workspaceAddFolderLabel(), workspaceAddFolderLabel(), false, a.find.replacing).OnClick(a.addWorkspaceFolderDialog)
+			}
+			glyphButton(icons.Add, commandLabel("file.new"), locales.MsgNewFileInProject(), false, false).OnClick(func() {
+				a.beginEntry(a.entryTarget(), false)
+			})
+			glyphButton(icons.NewFolder, locales.MsgNewFolder(), locales.MsgNewFolderInProject(), false, false).OnClick(func() {
+				a.beginEntry(a.entryTarget(), true)
+			})
 
-		glyphButton(icons.Collapse, locales.MsgCollapseAllFolders(), locales.MsgCollapseAllFolders(), false, a.filtering()).OnClick(func() {
-			a.treeOpen.Clear()
-			a.filter.selected.Set("")
-			a.reveal = ""
-			a.treeRow = -1
-		})
-		glyphButton(icons.Refresh, locales.MsgRefresh(), locales.MsgReadTheFoldersAgain(), false, false).OnClick(func() {
-			a.refreshAll()
+			glyphButton(icons.Collapse, locales.MsgCollapseAllFolders(), locales.MsgCollapseAllFolders(), false, a.filtering()).OnClick(func() {
+				a.treeOpen.Clear()
+				a.filter.selected.Set("")
+				a.reveal = ""
+				a.treeRow = -1
+			})
+			glyphButton(icons.Refresh, locales.MsgRefresh(), locales.MsgReadTheFoldersAgain(), false, false).OnClick(func() {
+				a.refreshAll()
+			})
 		})
 	})
+}
+
+func (a *App) treeDropCopyMode() bool {
+	if c := ui.Current(); c != nil {
+		return c.Modifiers()&ui.Alt != 0
+	}
+	if a.ctx != nil {
+		return a.ctx.Modifiers()&ui.Alt != 0
+	}
+	return false
+}
+
+func (a *App) attachTreeFolderDrop(row ui.Element, dir string) {
+	nativeOver, localOver := ui.NewSignal(false), ui.NewSignal(false)
+	row.OnFileDrop(func(paths []string) { a.copyInto(dir, paths) })
+	row.OnDrop(func(v *tabDrag, _ ui.Point) {
+		if a.canDropIntoTreeDir(v, dir) {
+			copyMode := a.treeDropCopyMode()
+			a.queueDropAction(func() {
+				a.requestTreeDrop(v.path, dir, copyMode)
+			})
+		}
+	})
+	row.OnDragOver(func(v *tabDrag, over bool) {
+		localOver.Set(over && a.canDropIntoTreeDir(v, dir))
+	})
+	row.OnFileDragOver(nativeOver.Set)
+	row.Style(style.Dynamic(func() style.Attr {
+		if nativeOver.Get() || localOver.Get() {
+			return style.Background(colors().DropZone)
+		}
+		return style.Of()
+	}))
 }
 
 // glyphButton is an icon button of a heading: smaller than the toolbar's,
@@ -701,21 +738,7 @@ func (a *App) treeItem(p string) {
 		}
 	})
 	if e.Dir {
-		nativeOver, localOver := ui.NewSignal(false), ui.NewSignal(false)
-		row.OnFileDrop(func(paths []string) { a.copyInto(p, paths) })
-		row.OnDrop(func(v *tabDrag, _ ui.Point) {
-			if v.from == nil && v.change == nil {
-				a.copyInto(p, []string{v.path})
-			}
-		})
-		row.OnDragOver(func(v *tabDrag, over bool) { localOver.Set(over && v.from == nil && v.change == nil) })
-		row.OnFileDragOver(nativeOver.Set)
-		row.Style(style.Dynamic(func() style.Attr {
-			if nativeOver.Get() || localOver.Get() {
-				return style.Background(colors().DropZone)
-			}
-			return style.Of()
-		}))
+		a.attachTreeFolderDrop(row, p)
 		row.OnClick(func() {
 			a.filter.selected.Set(p)
 			a.toggleDir(p)
@@ -729,7 +752,9 @@ func (a *App) treeItem(p string) {
 			}
 		})
 	}
-	row.Drag(&tabDrag{path: p})
+	if !isWorkspaceRoot {
+		row.Drag(&tabDrag{path: p})
+	}
 }
 
 func (a *App) dirError(dir string, err error) {

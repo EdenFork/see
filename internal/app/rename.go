@@ -226,8 +226,21 @@ func (a *App) renamed(old, dst string) {
 			delete(a.dirs, dir)
 		}
 	}
+	if a.treeOpen != nil {
+		for _, open := range a.treeOpen.PeekKeys() {
+			if workspace.Within(old, open) {
+				a.treeOpen.Delete(open)
+				if rel, err := filepath.Rel(old, open); err == nil {
+					a.treeOpen.Add(filepath.Join(dst, rel))
+				}
+			}
+		}
+	}
 	a.bookmarks.Renamed(old, dst)
 	a.refreshDir(filepath.Dir(old))
+	if dstParent := filepath.Dir(dst); dstParent != filepath.Dir(old) {
+		a.refreshDir(dstParent)
+	}
 	a.quick.files, a.quick.err = nil, nil
 	a.filter.forQuery = ""
 	a.revealInTree(dst)

@@ -206,6 +206,112 @@ func (a *App) openDropped(g *group, zone side, paths []string) {
 	}
 }
 
+func (a *App) canDropIntoTreeDir(v *tabDrag, dir string) bool {
+	if v == nil || v.from != nil || v.change != nil || v.path == "" || dir == "" {
+		return false
+	}
+	src := filepath.Clean(v.path)
+	dir = filepath.Clean(dir)
+	if a.isWorkspaceFolder(src) || !a.withinWorkspace(src) || !a.withinWorkspace(dir) {
+		return false
+	}
+	if workspace.Within(src, dir) {
+		return false
+	}
+	return filepath.Dir(src) != dir
+}
+
+func (a *App) requestTreeDrop(src, dir string, copyMode bool) {
+	src = filepath.Clean(src)
+	dir = filepath.Clean(dir)
+	if !a.canDropIntoTreeDir(&tabDrag{path: src}, dir) || a.deleteConfirm.Get() != nil {
+		return
+	}
+	targetName := filepath.Base(dir)
+	if a.isWorkspaceFolder(dir) {
+		targetName = a.workspaceFolderLabel(dir)
+	}
+	var message, confirmLabel string
+	if copyMode {
+		message = locales.CopyIntoQuestion(filepath.Base(src), targetName)
+		confirmLabel = locales.Copy()
+	} else {
+		message = locales.MoveIntoQuestion(filepath.Base(src), targetName)
+		confirmLabel = locales.Move()
+	}
+	q := &confirmation{
+		message:        message,
+		nonDestructive: true,
+	}
+	q.actions = []action{
+		{confirmLabel, func() {
+			if a.deleteConfirm.Get() != q {
+				return
+			}
+			a.deleteConfirm.Set(nil)
+			if copyMode {
+				a.copyInto(dir, []string{src})
+			} else {
+				a.moveInto(dir, src)
+			}
+		}},
+		{locales.Cancel(), func() {
+			if a.deleteConfirm.Get() == q {
+				a.deleteConfirm.Set(nil)
+			}
+		}},
+	}
+	a.deleteConfirm.Set(q)
+}
+
+func (a *App) moveInto(dir, src string) {
+	src = filepath.Clean(src)
+	dst := filepath.Join(filepath.Clean(dir), filepath.Base(src))
+	if dst == src {
+		return
+	}
+	gen, post := a.gen, a.post.Post
+	go func() {
+		err := moveEntry(src, dst)
+		post(func() {
+			if a.gen != gen {
+				return
+			}
+			if err != nil {
+				a.fail(locales.MsgCouldNotMove() + err.Error())
+				return
+			}
+			a.renamed(src, dst)
+		})
+	}()
+}
+
+func moveEntry(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		realSrc, err := filepath.EvalSymlinks(src)
+		if err != nil {
+			return err
+		}
+		realParent, err := filepath.EvalSymlinks(filepath.Dir(dst))
+		if err != nil {
+			return err
+		}
+		if workspace.Within(realSrc, realParent) {
+			return fmt.Errorf("cannot move a folder into itself")
+		}
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return fmt.Errorf("an item with that name already exists")
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(src, dst)
+}
+
 func (a *App) copyInto(dir string, paths []string) {
 	gen, post := a.gen, a.post.Post
 	go func() {

@@ -236,6 +236,9 @@ type confirmation struct {
 	// inWindow shows the question in the window, where the host has no
 	// dialog to ask it in.
 	inWindow bool
+	// nonDestructive styles the confirm action with the accent color instead
+	// of the destructive error color.
+	nonDestructive bool
 }
 
 func (a *App) dirtyDocs() []*doc {

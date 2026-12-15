@@ -281,7 +281,11 @@ func (a *App) deleteConfirmDialog(q *confirmation) {
 						if i == len(q.actions)-1 {
 							b.AutoFocus()
 						} else if i == 0 {
-							b.Style(s.TextColor(errColor))
+							if q.nonDestructive {
+								b.Style(s.TextColor(s.Palette.Accent))
+							} else {
+								b.Style(s.TextColor(errColor))
+							}
 						}
 						b.OnClick(action.fn)
 					}

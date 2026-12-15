@@ -154,6 +154,126 @@ func (msgs Messages) FileIconThemeHint() string {
 	return Catalog.Format(msgs.locale, "fileIconThemeHint", nil)
 }
 
+// SidebarDensity says "Sidebar Density"
+// in the language the app shows.
+func SidebarDensity() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensity() })
+}
+
+// SidebarDensity says "Sidebar Density"
+// in the language of msgs.
+func (msgs Messages) SidebarDensity() string {
+	return Catalog.Format(msgs.locale, "sidebarDensity", nil)
+}
+
+// SidebarDensityHint says "Choose how much space rows take up in the sidebars."
+// in the language the app shows.
+func SidebarDensityHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityHint() })
+}
+
+// SidebarDensityHint says "Choose how much space rows take up in the sidebars."
+// in the language of msgs.
+func (msgs Messages) SidebarDensityHint() string {
+	return Catalog.Format(msgs.locale, "sidebarDensityHint", nil)
+}
+
+// SidebarDensityXcode says "Xcode"
+// in the language the app shows.
+func SidebarDensityXcode() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityXcode() })
+}
+
+// SidebarDensityXcode says "Xcode"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityXcode() string {
+	return Catalog.Format(msgs.locale, "sidebarDensityXcode", nil)
+}
+
+// SidebarDensityVSCode says "VS Code"
+// in the language the app shows.
+func SidebarDensityVSCode() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityVSCode() })
+}
+
+// SidebarDensityVSCode says "VS Code"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityVSCode() string {
+	return Catalog.Format(msgs.locale, "sidebarDensityVSCode", nil)
+}
+
+// SidebarDensityCustom says "Custom"
+// in the language the app shows.
+func SidebarDensityCustom() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityCustom() })
+}
+
+// SidebarDensityCustom says "Custom"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityCustom() string {
+	return Catalog.Format(msgs.locale, "sidebarDensityCustom", nil)
+}
+
+// SidebarDensityChoice says "Sidebar Density: {preset}"
+// in the language the app shows.
+func SidebarDensityChoice(preset string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityChoice(preset) })
+}
+
+// SidebarDensityChoice says "Sidebar Density: {preset}"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityChoice(preset string) string {
+	return Catalog.Format(msgs.locale, "sidebarDensityChoice", map[string]any{"preset": preset})
+}
+
+// SidebarDensityMetrics says "{font} pt text · {height} pt rows"
+// in the language the app shows.
+func SidebarDensityMetrics(font string, height string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityMetrics(font, height) })
+}
+
+// SidebarDensityMetrics says "{font} pt text · {height} pt rows"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityMetrics(font string, height string) string {
+	return Catalog.Format(msgs.locale, "sidebarDensityMetrics", map[string]any{"font": font, "height": height})
+}
+
+// SidebarDensityFontSize says "Font Size"
+// in the language the app shows.
+func SidebarDensityFontSize() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityFontSize() })
+}
+
+// SidebarDensityFontSize says "Font Size"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityFontSize() string {
+	return Catalog.Format(msgs.locale, "sidebarDensityFontSize", nil)
+}
+
+// SidebarDensityRowHeight says "Row Height"
+// in the language the app shows.
+func SidebarDensityRowHeight() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityRowHeight() })
+}
+
+// SidebarDensityRowHeight says "Row Height"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityRowHeight() string {
+	return Catalog.Format(msgs.locale, "sidebarDensityRowHeight", nil)
+}
+
+// SidebarDensityPoints says "{value} pt"
+// in the language the app shows.
+func SidebarDensityPoints(value string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarDensityPoints(value) })
+}
+
+// SidebarDensityPoints says "{value} pt"
+// in the language of msgs.
+func (msgs Messages) SidebarDensityPoints(value string) string {
+	return Catalog.Format(msgs.locale, "sidebarDensityPoints", map[string]any{"value": value})
+}
+
 // WakaTimeRetry says "Tracking failed. Check the API key and network connection, then save to retry."
 // in the language the app shows.
 func WakaTimeRetry() string {
@@ -6694,6 +6814,18 @@ func (msgs Messages) MsgCouldNotCopy() string {
 	return Catalog.Format(msgs.locale, "msgCouldNotCopy", nil)
 }
 
+// MsgCouldNotMove says "Could not move: "
+// in the language the app shows.
+func MsgCouldNotMove() string {
+	return i18n.Say(func(l string) string { return In(l).MsgCouldNotMove() })
+}
+
+// MsgCouldNotMove says "Could not move: "
+// in the language of msgs.
+func (msgs Messages) MsgCouldNotMove() string {
+	return Catalog.Format(msgs.locale, "msgCouldNotMove", nil)
+}
+
 // MsgOpenFiles says "Open files"
 // in the language the app shows.
 func MsgOpenFiles() string {
@@ -7104,7 +7236,9 @@ func (msgs Messages) MsgHiddenNames() string {
 
 // HiddenNamePattern says "Hide by regular expression"
 // in the language the app shows.
-func HiddenNamePattern() string { return In(i18n.Locale()).HiddenNamePattern() }
+func HiddenNamePattern() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenNamePattern() })
+}
 
 // HiddenNamePattern says "Hide by regular expression"
 // in the language of msgs.
@@ -7114,7 +7248,9 @@ func (msgs Messages) HiddenNamePattern() string {
 
 // HiddenNamePatternHelp says "Enter one pattern per line. Hide names matching any pattern."
 // in the language the app shows.
-func HiddenNamePatternHelp() string { return In(i18n.Locale()).HiddenNamePatternHelp() }
+func HiddenNamePatternHelp() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenNamePatternHelp() })
+}
 
 // HiddenNamePatternHelp says "Enter one pattern per line. Hide names matching any pattern."
 // in the language of msgs.
@@ -7125,7 +7261,7 @@ func (msgs Messages) HiddenNamePatternHelp() string {
 // HiddenNamePatternError says "Invalid pattern on line {line}"
 // in the language the app shows.
 func HiddenNamePatternError(line string) string {
-	return In(i18n.Locale()).HiddenNamePatternError(line)
+	return i18n.Say(func(l string) string { return In(l).HiddenNamePatternError(line) })
 }
 
 // HiddenNamePatternError says "Invalid pattern on line {line}"
@@ -9080,7 +9216,9 @@ func (msgs Messages) MsgInstallClangdAndMakeItAvailableOnPATH() string {
 
 // MsgInstallCSharpLS says "Install csharp-ls with “dotnet tool install --global csharp-ls”, then retry."
 // in the language the app shows.
-func MsgInstallCSharpLS() string { return In(i18n.Locale()).MsgInstallCSharpLS() }
+func MsgInstallCSharpLS() string {
+	return i18n.Say(func(l string) string { return In(l).MsgInstallCSharpLS() })
+}
 
 // MsgInstallCSharpLS says "Install csharp-ls with “dotnet tool install --global csharp-ls”, then retry."
 // in the language of msgs.
@@ -13552,6 +13690,18 @@ func (msgs Messages) Cancel() string {
 	return Catalog.Format(msgs.locale, "cancel", nil)
 }
 
+// Move says "Move"
+// in the language the app shows.
+func Move() string {
+	return i18n.Say(func(l string) string { return In(l).Move() })
+}
+
+// Move says "Move"
+// in the language of msgs.
+func (msgs Messages) Move() string {
+	return Catalog.Format(msgs.locale, "move", nil)
+}
+
 // MoveToTrash says "Move to Trash"
 // in the language the app shows.
 func MoveToTrash() string {
@@ -13562,6 +13712,30 @@ func MoveToTrash() string {
 // in the language of msgs.
 func (msgs Messages) MoveToTrash() string {
 	return Catalog.Format(msgs.locale, "moveToTrash", nil)
+}
+
+// MoveIntoQuestion says "Move “{name}” into “{target}”?"
+// in the language the app shows.
+func MoveIntoQuestion(name string, target string) string {
+	return i18n.Say(func(l string) string { return In(l).MoveIntoQuestion(name, target) })
+}
+
+// MoveIntoQuestion says "Move “{name}” into “{target}”?"
+// in the language of msgs.
+func (msgs Messages) MoveIntoQuestion(name string, target string) string {
+	return Catalog.Format(msgs.locale, "moveIntoQuestion", map[string]any{"name": name, "target": target})
+}
+
+// CopyIntoQuestion says "Copy “{name}” into “{target}”?"
+// in the language the app shows.
+func CopyIntoQuestion(name string, target string) string {
+	return i18n.Say(func(l string) string { return In(l).CopyIntoQuestion(name, target) })
+}
+
+// CopyIntoQuestion says "Copy “{name}” into “{target}”?"
+// in the language of msgs.
+func (msgs Messages) CopyIntoQuestion(name string, target string) string {
+	return Catalog.Format(msgs.locale, "copyIntoQuestion", map[string]any{"name": name, "target": target})
 }
 
 // Overwrite says "Overwrite"
