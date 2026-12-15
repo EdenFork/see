@@ -142,6 +142,10 @@ func (a *App) workspaceView(vibrant ui.Reader[bool]) {
 		a.hover.cmd = mods&ui.Cmd != 0
 		a.settleTabCycles()
 	})
+	ui.Effect(func() {
+		a.treeOpen.Keys()
+		a.syncExpandedDirWatches()
+	})
 	ui.OnFrame(func(ui.Frame) bool {
 		a.syncSymbolHighlights()
 		a.showCounterpartFeedback()

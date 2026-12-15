@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -28,6 +30,14 @@ type fileWatcher interface {
 	Next(ctx context.Context) ([]mygo.FileEvent, error)
 	Close() error
 }
+
+type expandedDirWatch struct {
+	cancel context.CancelFunc
+}
+
+// maxExpandedDirWatches bounds on-demand non-recursive watches for expanded
+// ignored directories so expanding huge trees cannot exhaust OS resources.
+const maxExpandedDirWatches = 64
 
 // startWatch follows changes in the workspace in the background. A tree
 // too large to watch in full falls back to coarse hints; when watching
@@ -165,6 +175,7 @@ func (a *App) startWatchFolder(root string) {
 					a.ignored = map[string]*git.Ignored{}
 				}
 				a.ignored[root] = ignored
+				a.syncExpandedDirWatches()
 			}
 		})
 		ignore := func(rel string, isDir bool) bool {
@@ -380,7 +391,296 @@ func (a *App) removed(p string) {
 			delete(a.dirs, dir)
 		}
 	}
+	if a.treeOpen != nil {
+		for _, open := range a.treeOpen.PeekKeys() {
+			if workspace.Within(p, open) {
+				a.treeOpen.Delete(open)
+			}
+		}
+	}
+	for dir, w := range a.dirWatches {
+		if workspace.Within(p, dir) {
+			w.cancel()
+			delete(a.dirWatches, dir)
+		}
+	}
 	a.bookmarks.Forget(p)
+}
+
+// handleMissingDir cleans up a non-root workspace directory that no longer
+// exists on disk and refreshes its parent so stale rows disappear instead of
+// sticking on an error placeholder.
+func (a *App) handleMissingDir(dir string) bool {
+	if dir == "" || a.isWorkspaceFolder(dir) || !a.withinWorkspace(dir) {
+		return false
+	}
+	a.removed(dir)
+	if parent := filepath.Dir(dir); parent != dir && a.withinWorkspace(parent) {
+		a.refreshDir(parent)
+	}
+	return true
+}
+
+func (a *App) stopAllExpandedDirWatches() {
+	for dir, w := range a.dirWatches {
+		w.cancel()
+		delete(a.dirWatches, dir)
+	}
+	a.dirWatches = nil
+}
+
+// dirWatchIgnored reports whether dir is skipped by the workspace root's
+// recursive watch (because it or an ancestor is git-ignored, built-in
+// ignored, or matched by files.watcherExclude).
+func (a *App) dirWatchIgnored(root, dir string) bool {
+	if root == "" || dir == "" || dir == root || !workspace.Within(root, dir) {
+		return false
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." {
+		return false
+	}
+	slashRel := filepath.ToSlash(rel)
+	if workspace.IgnoredRel(slashRel) {
+		return true
+	}
+	if ig := a.ignored[root]; ig != nil && ig.Dir(slashRel) {
+		return true
+	}
+	watchExclude := workspaceExcludeRules{
+		patterns: a.workspaceSettings.FilesWatcherExclude,
+		clauses:  a.workspaceSettings.FilesWatcherExcludeWhen,
+	}
+	for p := slashRel; p != "" && p != "."; {
+		if excludedByRules(watchExclude, root, p) {
+			return true
+		}
+		i := strings.LastIndexByte(p, '/')
+		if i < 0 {
+			break
+		}
+		p = p[:i]
+	}
+	return false
+}
+
+// dirVisibleOpen reports whether dir and every collapsible ancestor up to root
+// are currently expanded in the project tree.
+func (a *App) dirVisibleOpen(root, dir string) bool {
+	if a.treeOpen == nil || root == "" || dir == "" || !workspace.Within(root, dir) {
+		return false
+	}
+	checkRoot := len(a.workspaceFolders) > 1 || a.isCodeWorkspace()
+	for p := dir; ; p = filepath.Dir(p) {
+		if p == root {
+			return !checkRoot || a.treeOpen.PeekHas(root)
+		}
+		if !a.treeOpen.PeekHas(p) {
+			return false
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+	}
+}
+
+// syncExpandedDirWatches keeps a non-recursive watch on each visible expanded
+// directory skipped by the workspace's recursive watch, and stops watches once
+// the folder collapses or leaves the workspace.
+func (a *App) syncExpandedDirWatches() {
+	if watchFiles == nil || a.wsCtx == nil || a.treeOpen == nil {
+		a.stopAllExpandedDirWatches()
+		return
+	}
+	if a.filtering() {
+		return
+	}
+	var candidates []string
+	for _, dir := range a.treeOpen.PeekKeys() {
+		root := a.workspaceRootForPath(dir)
+		if root == "" || dir == root || !a.dirVisibleOpen(root, dir) {
+			continue
+		}
+		if e, ok := a.entry(dir); !ok || !e.Dir {
+			continue
+		}
+		if !a.dirWatchIgnored(root, dir) {
+			continue
+		}
+		candidates = append(candidates, dir)
+	}
+	slices.Sort(candidates)
+	if len(candidates) > maxExpandedDirWatches {
+		candidates = candidates[:maxExpandedDirWatches]
+	}
+	want := make(map[string]bool, len(candidates))
+	for _, dir := range candidates {
+		want[dir] = true
+	}
+	for dir, w := range a.dirWatches {
+		if !want[dir] {
+			w.cancel()
+			delete(a.dirWatches, dir)
+		}
+	}
+	for _, dir := range candidates {
+		if a.dirWatches[dir] != nil {
+			continue
+		}
+		if root := a.workspaceRootForPath(dir); root != "" {
+			a.startExpandedDirWatch(root, dir)
+		}
+	}
+}
+
+func (a *App) startExpandedDirWatch(root, dir string) {
+	watch := watchFiles
+	if watch == nil || a.wsCtx == nil || root == "" || dir == "" {
+		return
+	}
+	if a.dirWatches == nil {
+		a.dirWatches = map[string]*expandedDirWatch{}
+	}
+	if old := a.dirWatches[dir]; old != nil {
+		old.cancel()
+	}
+	ctx, cancel := context.WithCancel(a.wsCtx)
+	handle := &expandedDirWatch{cancel: cancel}
+	a.dirWatches[dir] = handle
+	gen := a.gen
+	current := func() bool {
+		return a.gen == gen && ctx.Err() == nil && a.dirWatches[dir] == handle && a.isWorkspaceFolder(root)
+	}
+	go func() {
+		w, err := watch(ctx, dir, mygo.FileWatchOptions{Recursive: false})
+		if err != nil {
+			missing := errors.Is(err, fs.ErrNotExist)
+			a.post.Post(func() {
+				if a.gen == gen && a.dirWatches[dir] == handle {
+					delete(a.dirWatches, dir)
+					if missing && ctx.Err() == nil {
+						a.handleMissingDir(dir)
+					}
+				}
+			})
+			return
+		}
+		defer w.Close()
+		// Refresh once after the watch is active so changes made while the
+		// folder was collapsed (or before the watch started) are reflected.
+		a.post.Post(func() {
+			if current() {
+				if d := a.dirs[dir]; d != nil {
+					d.loading = false
+					a.loadDir(dir)
+				}
+			}
+		})
+		for {
+			evs, err := w.Next(ctx)
+			if err != nil {
+				gone := ctx.Err() == nil && errors.Is(err, io.EOF)
+				a.post.Post(func() {
+					if a.gen == gen && a.dirWatches[dir] == handle {
+						delete(a.dirWatches, dir)
+						if gone {
+							a.handleMissingDir(dir)
+						}
+					}
+				})
+				return
+			}
+			a.post.Post(func() {
+				if current() {
+					a.applyExpandedDirEvents(root, dir, evs)
+				}
+			})
+		}
+	}()
+}
+
+func joinWatchRel(base, rel string) string {
+	if rel == "" || rel == "." {
+		return base
+	}
+	if base == "" || base == "." {
+		return rel
+	}
+	return path.Join(base, rel)
+}
+
+func (a *App) applyExpandedDirEvents(root, dir string, evs []mygo.FileEvent) {
+	if !a.withinWorkspace(root) || !a.withinWorkspace(dir) || len(evs) == 0 {
+		return
+	}
+	a.invalidateHover()
+	if !a.gitIgnores(dir) {
+		if relBase, err := filepath.Rel(root, dir); err == nil {
+			relBase = filepath.ToSlash(relBase)
+			translated := make([]mygo.FileEvent, 0, len(evs))
+			for _, ev := range evs {
+				ev.Path = joinWatchRel(relBase, ev.Path)
+				if ev.OldPath != "" {
+					ev.OldPath = joinWatchRel(relBase, ev.OldPath)
+				}
+				translated = append(translated, ev)
+			}
+			a.scheduleGitRefreshForWorkspaceEvents(root, translated)
+		}
+	}
+	dirs := map[string]bool{}
+	for _, ev := range evs {
+		p, err := workspace.JoinRel(dir, ev.Path)
+		if err != nil {
+			continue
+		}
+		switch ev.Op {
+		case mygo.FileHint:
+			for loaded := range a.dirs {
+				if workspace.Within(p, loaded) {
+					dirs[loaded] = true
+				}
+			}
+			for _, d := range a.docs {
+				if workspace.Within(p, d.path) {
+					a.reloadDoc(d)
+				}
+			}
+			continue
+		case mygo.FileRename:
+			old, err := workspace.JoinRel(dir, ev.OldPath)
+			if err != nil {
+				continue
+			}
+			dirs[filepath.Dir(old)] = true
+			a.removed(old)
+		case mygo.FileRemove:
+			a.removed(p)
+			if ev.Path == "." {
+				if parent := filepath.Dir(dir); parent != dir && a.withinWorkspace(parent) {
+					dirs[parent] = true
+				}
+				continue
+			}
+		case mygo.FileCreate, mygo.FileWrite:
+			delete(a.problems.disk, p)
+			if d := a.docs[p]; d != nil {
+				a.reloadDoc(d)
+			}
+		}
+		if ev.Path != "." {
+			dirs[filepath.Dir(p)] = true
+		}
+		if ev.IsDir {
+			dirs[p] = true
+		}
+	}
+	for target := range dirs {
+		a.refreshDir(target)
+	}
+	a.filter.forQuery = ""
+	a.filter.refreshView()
 }
 
 // readIgnored is what git ignores in root, nothing outside a repository;
@@ -408,6 +708,7 @@ func (a *App) rereadIgnoredAt(root string, ctx context.Context, gen int) {
 					a.ignored = map[string]*git.Ignored{}
 				}
 				a.ignored[root] = ig
+				a.syncExpandedDirWatches()
 			}
 		})
 	}()

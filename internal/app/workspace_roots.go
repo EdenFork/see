@@ -321,6 +321,7 @@ func (a *App) applyWorkspaceSettings(settings workspace.Settings) {
 		for _, folder := range a.workspaceFolders {
 			a.startWatchFolder(folder.Path)
 		}
+		a.syncExpandedDirWatches()
 	}
 	for dir := range a.dirs {
 		a.refreshDir(dir)

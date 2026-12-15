@@ -123,6 +123,7 @@ type App struct {
 	watchErr            error
 	watching            bool
 	watchCancels        map[string]context.CancelFunc
+	dirWatches          map[string]*expandedDirWatch
 	workspaceFileCancel context.CancelFunc
 	ignored             map[string]*git.Ignored // what Git ignores under each folder root
 	git                 gitState
@@ -715,6 +716,7 @@ func (a *App) syncWorkspaceFolders(folders []workspace.Folder) {
 		}
 	}
 	a.workspaceRootsEpoch++
+	a.syncExpandedDirWatches()
 	a.invalidateQuickFiles()
 	a.filter.forQuery, a.filter.tree, a.filter.roots = "", nil, nil
 	a.runFind()
@@ -960,6 +962,7 @@ func (a *App) closeWorkspace() {
 	a.folderSettings = nil
 	a.offeredNests = nil
 	a.watchCancels = nil
+	a.stopAllExpandedDirWatches()
 	a.recents = nil
 	a.dirs = map[string]*dirState{}
 	a.treeOpen.Clear()
@@ -1050,6 +1053,12 @@ func (a *App) loadDir(dir string) {
 	}
 	go func() {
 		es, err := workspace.ReadDir(ctx, dir)
+		gone := false
+		if err != nil && errors.Is(err, fs.ErrNotExist) {
+			if _, lerr := os.Lstat(dir); errors.Is(lerr, fs.ErrNotExist) {
+				gone = true
+			}
+		}
 		a.post.Post(func() {
 			if a.gen != gen || a.dirs[dir] != d || d.seq != seq {
 				return
@@ -1058,11 +1067,15 @@ func (a *App) loadDir(dir string) {
 			defer a.filter.refreshView()
 			defer bumpGitView(a.dirsRevision)
 			if err != nil {
+				if gone && a.handleMissingDir(dir) {
+					return
+				}
 				d.err = err
 				return
 			}
 			d.entries, d.err, d.loaded = es, nil, true
 			a.computeNested(d, dir)
+			a.syncExpandedDirWatches()
 		})
 	}()
 }
