@@ -34,16 +34,20 @@ func gitConflictText(key string) string {
 
 func conflictTab(path string) string { return diffTabPrefix + "conflict:" + path }
 
-func (a *App) gitConflictTabKey(root, path string) string {
-	if a.workingCopyAt(root) != nil && !sameDirectory(root, a.git.root) {
+func gitConflictTabKeyFor(root, path string, scoped bool) string {
+	if scoped {
 		return conflictTab(root + "\x00" + path)
 	}
 	return conflictTab(path)
 }
 
-func (a *App) gitConflictRowIn(root string, workingCopy *gitWorkingCopy, ch git.Change, rowInset float32, depth int, name string, showPath bool) {
+func (a *App) gitConflictTabKey(root, path string) string {
+	return gitConflictTabKeyFor(root, path, a.workingCopyAt(root) != nil && !a.isSelectedGitRoot(root))
+}
+
+func (a *App) gitConflictRowIn(root string, workingCopy *gitWorkingCopy, selectedCheckout bool, ch git.Change, rowInset float32, depth int, name string, showPath bool) {
 	label := fmt.Sprintf(gitConflictText("gitResolveFile"), ch.Path)
-	tabKey := a.gitConflictTabKey(root, ch.Path)
+	tabKey := gitConflictTabKeyFor(root, ch.Path, workingCopy != nil && !selectedCheckout)
 	gitInsetRow(treeInset(rowInset, depth), func() {
 		row := ui.ButtonBase().Key(tabKey).Label(label).
 			Style(s.Width(s.Fill), s.Height(a.sidebarRowHeight), s.Radius(4))
@@ -113,8 +117,8 @@ func (a *App) loadGitConflict(v *gitDiffTab) {
 	*m = gitConflictView{loading: true, viewRevision: m.viewRevision}
 	bumpGitView(m.viewRevision)
 	workingCopy := a.workingCopyAt(root)
-	ctx, gen, scopeSeq, name := a.wsCtx, a.gen, a.git.scopeSeq, v.name
-	go func() {
+	ctx, gen, scopeSeq, name := a.gitCtx(), a.gen, a.git.scopeSeq, v.name
+	a.safeGo("app/git_conflict/loadGitConflict", func() {
 		file, err := git.LoadConflict(ctx, root, name)
 		a.post.Post(func() {
 			if a.gen != gen || root == a.git.root && a.git.scopeSeq != scopeSeq ||
@@ -130,7 +134,7 @@ func (a *App) loadGitConflict(v *gitDiffTab) {
 				}
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) selectGitConflict(v *gitDiffTab, i int) {
@@ -190,7 +194,7 @@ func (a *App) saveGitConflict(v *gitDiffTab) {
 	if busy || m.file == nil || m.err != nil || len(m.choices) == 0 || m.resolved != len(m.choices) || root == "" {
 		return
 	}
-	ctx, gen, scopeSeq := a.wsCtx, a.gen, a.git.scopeSeq
+	ctx, gen, scopeSeq := a.gitCtx(), a.gen, a.git.scopeSeq
 	path := workspace.DocPath(a.root, a.realRoot, filepath.Join(root, filepath.FromSlash(v.name)))
 	if d := a.docs[path]; d != nil && (d.saving || d.buf != nil && d.buf.Modified()) {
 		a.fail(locales.MsgSaveOrCloseTheFileSUnsavedEdits())
@@ -214,7 +218,7 @@ func (a *App) saveGitConflict(v *gitDiffTab) {
 	m.saving = true
 	bumpGitView(m.viewRevision)
 	file, choices := m.file, slices.Clone(m.choices)
-	go func() {
+	a.safeGo("app/git_conflict/saveGitConflict", func() {
 		err := file.Resolve(ctx, choices)
 		a.post.Post(func() {
 			if a.gen != gen || groupScoped && a.workingCopyAt(root) != workingCopy ||
@@ -254,7 +258,7 @@ func (a *App) saveGitConflict(v *gitDiffTab) {
 				a.refreshGitWorkingCopy(root)
 			}
 		})
-	}()
+	})
 }
 
 func gitConflictError(err error) string {

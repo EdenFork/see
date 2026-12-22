@@ -233,6 +233,8 @@ func commandsFor(goos string) []command {
 		command{"definition.goto", "Go to Definition", "", "F12", 0, 0, func(a *App) {
 			if st := a.activeEditor(); st != nil && st.OnDefinition != nil {
 				st.OnDefinition(st.Buffer.Offset(st.CursorPos()))
+			} else {
+				a.goToDiffLocation("definition")
 			}
 		}},
 		command{"definition.peek", "Peek Definition", "Alt+", "F12", ui.Alt, ui.KeyF12, func(a *App) { a.navigateActive("peek") }},
@@ -312,12 +314,6 @@ func editAllScopeShortcut(goos string) (string, string, ui.Modifiers, ui.Key) {
 		return "Ctrl+Cmd+", "E", ui.Ctrl | ui.Super, ui.KeyE
 	}
 	return "Ctrl+Shift+", "E", ui.Ctrl | ui.Shift, ui.KeyE
-}
-
-// jumpBarShortcuts are Xcode's Show Document Items (Control-6) and Show
-// Group Files (Control-5).
-func jumpBarShortcuts() (string, string, ui.Modifiers, ui.Key, string, string, ui.Modifiers, ui.Key) {
-	return jumpBarShortcutsFor(runtime.GOOS)
 }
 
 func jumpBarShortcutsFor(goos string) (string, string, ui.Modifiers, ui.Key, string, string, ui.Modifiers, ui.Key) {

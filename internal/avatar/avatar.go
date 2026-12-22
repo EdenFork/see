@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"see/internal/datadir"
 	"strings"
 	"time"
 )
@@ -159,9 +160,9 @@ func download(ctx context.Context, client *http.Client, urls []string) ([]byte, 
 
 // CacheDir is where pictures are kept, or "".
 func CacheDir() string {
-	dir, err := os.UserCacheDir()
+	r, err := datadir.Resolve()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "See", "avatars")
+	return r.AvatarsDir()
 }

@@ -9,6 +9,7 @@ import (
 
 	"see/internal/langserver"
 	"see/internal/lsp"
+	"see/internal/safego"
 )
 
 // semanticTokensClient is a language client that answers semantic
@@ -185,7 +186,9 @@ func mergeTokens(base []editor.Token, sems []semanticToken) []editor.Token {
 // wake starts a fetch of snap's tokens when none is running.
 func (h *semanticHighlighter) wake(snap editor.Snapshot) {
 	if h.fetching.CompareAndSwap(false, true) {
-		go h.fetch(snap)
+		safego.Go("app/semantic-tokens", func() {
+			h.fetch(snap)
+		})
 	}
 }
 
@@ -196,6 +199,7 @@ func (h *semanticHighlighter) fetch(snap editor.Snapshot) {
 	defer h.fetching.Store(false)
 	c, err := h.server.Get(h.ctx)
 	if err != nil {
+		h.app.logLSPWorkerError(h.server, "semantic-tokens", err)
 		return
 	}
 	sc, ok := c.(semanticTokensClient)
@@ -203,6 +207,7 @@ func (h *semanticHighlighter) fetch(snap editor.Snapshot) {
 		return
 	}
 	if err := h.server.Sync(h.ctx, c, h.uri, snap); err != nil {
+		h.app.logLSPWorkerError(h.server, "semantic-tokens", err)
 		return
 	}
 	first, last := -1, -1
@@ -211,6 +216,7 @@ func (h *semanticHighlighter) fetch(snap editor.Snapshot) {
 	}
 	data, err := sc.SemanticTokens(h.ctx, h.uri, first, last)
 	if err != nil {
+		h.app.logLSPWorkerError(h.server, "semantic-tokens", err)
 		return
 	}
 	lineOf := decodeSemanticTokens(data.Data, sc.SemanticTokenTypes(), snap, c.Encoding())

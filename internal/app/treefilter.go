@@ -20,6 +20,7 @@ type treeFilter struct {
 	list      *ui.TreeElement[string, string]
 	revision  *ui.Signal[int]
 	rows      []string
+	listQuery string
 	tree      map[string][]string // a folder's matching entries, by path
 	roots     []string            // the root's entries
 	forQuery  string              // the query tree is built for
@@ -27,7 +28,7 @@ type treeFilter struct {
 	field     ui.Element          // the field, which Filter Files focuses
 	focus     bool                // the field is to take the keys
 	focusTree bool
-	savedOpen []string            // the folders open before filtering began
+	savedOpen []string // the folders open before filtering began
 	saved     bool
 	hidden    *hiddenNameRules
 }

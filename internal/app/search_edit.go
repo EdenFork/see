@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -169,6 +170,59 @@ func (v *searchEditView) dirty() bool {
 	return false
 }
 
+func (v *searchEditView) dirtyCount() int {
+	n := 0
+	for _, f := range v.files {
+		if f.dirty() {
+			n++
+		}
+	}
+	return n
+}
+
+func (v *searchEditView) dirtyVersion() uint64 {
+	var h uint64
+	for _, f := range v.files {
+		for _, x := range f.excerpts {
+			if x.st.Buffer.Modified() {
+				h = h*31 + x.st.Buffer.Version() + 1
+			}
+		}
+	}
+	return h
+}
+
+func (a *App) openDocForSearchPath(path string) *doc {
+	if d := a.docs[path]; d != nil && d.buf != nil {
+		return d
+	}
+	var fallback *doc
+	for _, d := range a.docsForDiskPath(path) {
+		if d == nil || d.buf == nil {
+			continue
+		}
+		if d.buf.Modified() {
+			return d
+		}
+		if fallback == nil {
+			fallback = d
+		}
+	}
+	return fallback
+}
+
+func (a *App) saveSearchEdits(views []*searchEditView) bool {
+	allOK := true
+	for _, v := range views {
+		if v != nil && v.dirty() {
+			if !a.saveSearchEdit(v) {
+				allOK = false
+			}
+		}
+	}
+	return allOK
+}
+
 func (f *searchEditFile) dirty() bool {
 	for _, x := range f.excerpts {
 		if x.st.Buffer.Modified() {
@@ -207,25 +261,40 @@ func (a *App) openSearchEdit() {
 }
 
 // loadSearchEdit reads the files of the displayed results for their
-// excerpts.
+// excerpts, snapshotting open documents on the UI thread and reading
+// closed files from disk off the UI thread.
 func (a *App) loadSearchEdit(v *searchEditView) {
+	if v == nil || v.saving {
+		return
+	}
 	defer v.refreshView()
 	results := slices.Clone(a.find.results)
 	v.opts, v.files, v.loading, v.err, v.note, v.noteErr = a.find.ran, nil, true, nil, "", false
 	v.matcher = searchMatcher(v.opts)
-	gen := a.gen
-	go func() {
-		type read struct {
-			text string
-			err  error
+	type read struct {
+		text string
+		snap editor.Snapshot
+		open bool
+		err  error
+	}
+	texts := make([]read, len(results))
+	for i, r := range results {
+		if d := a.openDocForSearchPath(r.Path); d != nil && d.buf != nil {
+			texts[i] = read{snap: d.buf.Snapshot(), open: true}
 		}
-		texts := make([]read, len(results))
+	}
+	gen := a.gen
+	a.safeGo("app/search_edit/loadSearchEdit", func() {
 		for i, r := range results {
+			if texts[i].open {
+				texts[i].text = texts[i].snap.String()
+				continue
+			}
 			b, err := os.ReadFile(r.Path)
-			texts[i] = read{string(b), err}
+			texts[i] = read{text: string(b), err: err}
 		}
 		a.post.Post(func() {
-			if a.gen != gen {
+			if a.gen != gen || v.saving {
 				return
 			}
 			defer v.refreshView()
@@ -246,7 +315,7 @@ func (a *App) loadSearchEdit(v *searchEditView) {
 				}
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) newSearchExcerpt(f *searchEditFile, first int, lines []string) *searchExcerpt {
@@ -290,12 +359,20 @@ func (v *searchEditView) excerptBackgrounds(x *searchExcerpt, color style.Color)
 }
 
 // saveSearchEdit writes each edited file's excerpts back: into its
-// open document, saved, or into the file on disk.
-func (a *App) saveSearchEdit(v *searchEditView) {
-	if v.saving || !v.dirty() {
-		return
+// open document, saved, or into the file on disk. It returns true when
+// every dirty file was saved cleanly.
+func (a *App) saveSearchEdit(v *searchEditView) bool {
+	if v == nil || v.saving {
+		return false
 	}
-	defer v.refreshView()
+	if !v.dirty() {
+		return true
+	}
+	v.saving = true
+	defer func() {
+		v.saving = false
+		v.refreshView()
+	}()
 	saved, failed := 0, 0
 	var firstIssue string
 	issue := func(path string, err error) {
@@ -314,22 +391,37 @@ func (a *App) saveSearchEdit(v *searchEditView) {
 				edits = append(edits, lineEdit{first: x.first, old: x.orig, new: excerptLines(x.st.Buffer.String())})
 			}
 		}
-		if d := a.docs[f.path]; d != nil && d.buf != nil {
-			if a.replaceProtected(f.path) {
-				failed++
-				if firstIssue == "" {
-					firstIssue = locales.MsgReplaceProtected(filepath.Base(f.path))
-				}
-				continue
+		if a.replaceProtected(f.path) {
+			failed++
+			if firstIssue == "" {
+				firstIssue = locales.MsgReplaceProtected(filepath.Base(f.path))
 			}
+			continue
+		}
+		var d *doc
+		for _, cand := range a.docsForDiskPath(f.path) {
+			if cand != nil && cand.buf != nil {
+				d = cand
+				if cand.path == f.path {
+					break
+				}
+			}
+		}
+		if d != nil {
 			text, err := spliceLines(d.buf.String(), edits)
 			if err != nil {
 				issue(f.path, err)
 				continue
 			}
+			beforeVer := d.buf.Version()
 			d.buf.Set(text)
 			if !a.saveDoc(d, false) {
-				d.buf.Undo()
+				steps := d.buf.Version() - beforeVer
+				for range steps {
+					if !d.buf.Undo() {
+						break
+					}
+				}
 				issue(f.path, errors.New(searchEditText("searchEditSaveFailed")))
 				continue
 			}
@@ -354,6 +446,7 @@ func (a *App) saveSearchEdit(v *searchEditView) {
 			a.runFind()
 		}
 	}
+	return failed == 0 && !v.dirty()
 }
 
 // settle makes a file's excerpts, as saved, the lines they edit.
@@ -368,15 +461,40 @@ func (f *searchEditFile) settle() {
 	}
 }
 
-// writeSearchEdits writes edits to a file no document has open, once
-// its lines are still those read.
+// writeSearchEdits writes edits to a file no document has open, confined inside
+// its workspace root via *os.Root while rejecting symlinks and external TOCTOU
+// modifications between reading the initial preimage and atomic rename.
 func (a *App) writeSearchEdits(path string, edits []lineEdit) error {
-	before, err := os.ReadFile(path)
+	clean := filepath.Clean(path)
+	rootDir := a.workspaceRootForPath(clean)
+	if rootDir == "" {
+		rootDir = filepath.Dir(clean)
+	}
+	rel, err := filepath.Rel(rootDir, clean)
+	if err != nil || !filepath.IsLocal(rel) {
+		return os.ErrPermission
+	}
+	wsRoot, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return err
 	}
-	bom := strings.HasPrefix(string(before), "\ufeff")
-	text := strings.TrimPrefix(string(before), "\ufeff")
+	defer wsRoot.Close()
+	relDir, name := filepath.Split(filepath.Clean(rel))
+	if relDir == "" {
+		relDir = "."
+	}
+	parent, err := wsRoot.OpenRoot(filepath.Clean(relDir))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	beforeBytes, beforeInfo, err := readConfinedSearchTarget(parent, name)
+	if err != nil {
+		return err
+	}
+	before := string(beforeBytes)
+	bom := strings.HasPrefix(before, "\ufeff")
+	text := strings.TrimPrefix(before, "\ufeff")
 	after, err := spliceLines(text, edits)
 	if err != nil {
 		return err
@@ -384,10 +502,69 @@ func (a *App) writeSearchEdits(path string, edits []lineEdit) error {
 	if bom {
 		after = "\ufeff" + after
 	}
-	return writeFileAtomically(path, func(w io.Writer) error {
-		_, err := io.WriteString(w, after)
+	if after == before {
+		return nil
+	}
+	tmpName := ".see-searchedit-" + rand.Text()
+	tmp, err := parent.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
-	})
+	}
+	defer parent.Remove(tmpName)
+	if _, err = io.WriteString(tmp, after); err == nil {
+		err = tmp.Chmod(beforeInfo.Mode().Perm())
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	curBytes, curInfo, err := readConfinedSearchTarget(parent, name)
+	if err != nil {
+		return err
+	}
+	if string(curBytes) != before || !os.SameFile(beforeInfo, curInfo) || beforeInfo.Mode() != curInfo.Mode() {
+		return search.ErrStaleMatches
+	}
+	return parent.Rename(tmpName, name)
+}
+
+func readConfinedSearchTarget(parent *os.Root, name string) ([]byte, os.FileInfo, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, search.ErrNotText
+	}
+	if info.Mode().Perm()&0o222 == 0 {
+		return nil, nil, os.ErrPermission
+	}
+	f, err := parent.OpenFile(name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !os.SameFile(info, opened) {
+		return nil, nil, search.ErrStaleMatches
+	}
+	const maxBytes = 64 << 20
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(b) > maxBytes {
+		return nil, nil, search.ErrNotText
+	}
+	return b, info, nil
 }
 
 // revertSearchEdit takes back every unsaved edit of the results.

@@ -2,6 +2,16 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.4.5.eden
+
+- 合并上游 `wibus-wee/see` 至 `53abd74`（涵盖 `v0.4.1`–`v0.4.5` 及后续 34 笔提交），并完整保留 EdenFork 的 Xcode DerivedData 外置 Swift 编译数据库、C# `csharp-ls` / Unity 集成、文件树正则隐藏、被忽略目录监听刷新与拖拽移动确认等定制能力。
+- 大文件与编码引擎：4 MiB 以上文件采用磁盘分块与稀疏索引流式读取并支持窗口化高亮；支持 BOM / UTF-8 / UTF-16 与传统编码检测及无损保存；十六进制视图改为虚拟化列表并新增只读「作为文本打开」。— [Wibus Wu，#307](https://github.com/wibus-wee/see/pull/307)、[#317](https://github.com/wibus-wee/see/pull/317)、[#318](https://github.com/wibus-wee/see/pull/318)
+- 主题、模块与便携配置：支持 JSON 配色主题热重载、新建主题草稿与导入 VS Code 主题；新增「设置 → 模块」可独立启停 Git / 终端 / 远程 / LSP / 扩展子系统及终端独立明暗外观；分离用户偏好（`config.json`）与本机状态（`state.json`），支持导入/导出偏好、快捷键预设与 `data/` 便携模式；新增声明式扩展与按版本审批机制。— [Wibus Wu，#306](https://github.com/wibus-wee/see/pull/306)
+- 零信任静态导航与统一搜索替换：无 LSP 时自动回退到进程内静态索引与词法大纲（含未保存缓冲区覆盖、声明处转定义翻转查引用）；文件树、Quick Open、搜索与文件监听共享统一排除规则（含嵌套 `.gitignore` / `.ignore`）；搜索覆盖未保存缓冲区，替换支持正则捕获组与写入前防并发校验。— [Wibus Wu，#308](https://github.com/wibus-wee/see/pull/308)、[#309](https://github.com/wibus-wee/see/pull/309)、[#361](https://github.com/wibus-wee/see/pull/361)
+- 外部格式化、任务与命令行增强：新增外部格式化链、保存时格式化与零执行任务发现（命令需按 SHA-256 审批且禁止运行工作区内可执行文件）；命令行支持 `file:line:col`、`file(line,col)`、`#L10C5`、多目标、`-a`/`--add`、`--merge`、`-n`/`--new-instance`、`-w`/`--wait` 与 `see -` 流式标准输入；新增可选模态键盘编辑（`modalEnabled`）。— [Wibus Wu，#310](https://github.com/wibus-wee/see/pull/310)、[#311](https://github.com/wibus-wee/see/pull/311)、[#344](https://github.com/wibus-wee/see/pull/344)
+- 预览、Diff 与界面体验：Markdown 预览支持原生渲染受限 GitHub 风格 HTML 子集（对齐容器、`<picture>`/`<img>`、排版表格、`<details>`/`<summary>` 等）；工作区 Diff 绑定实时缓冲区并加入部分暂存 / 撤销提交的 CAS 校验；新增「新功能介绍（What's New…）」与「复制诊断信息」；优化拥挤标签页显示与横向滚轮滚动、文件树展开/点选保持滚动位置、`⌘⇧W` 关闭工作区窗口及多处终端与检查器交互细节。— [Wibus Wu，#293](https://github.com/wibus-wee/see/pull/293)、[#299](https://github.com/wibus-wee/see/pull/299)、[#312](https://github.com/wibus-wee/see/pull/312)、[#314](https://github.com/wibus-wee/see/pull/314)、[#363](https://github.com/wibus-wee/see/pull/363)、[Dawn Xi，#295](https://github.com/wibus-wee/see/pull/295)、[#298](https://github.com/wibus-wee/see/pull/298)、[#304](https://github.com/wibus-wee/see/pull/304)
+- 安全、稳定性与性能：新增窗口级工作区信任横幅与未信任 Git 操作拦截、扩展输出脱敏、崩溃日志与 panic 恢复、响应式 Output 日志轮转；优化 Git 刷新与 PR Review 并行查询、Outline 防抖解析、文件嵌套索引、Minimap/Hex 扫描及多项保存与恢复边界问题。— [#323](https://github.com/wibus-wee/see/pull/323)–[#362](https://github.com/wibus-wee/see/pull/362)
+
 ## 0.4.2.eden
 
 - 修复文件树拖拽容易意外复制目录的问题：树内拖放默认改为移动并弹出确认框（默认聚焦「取消」），仅在按住 `Option` 时才执行复制；收紧落点至合法目录行与单根项目标题行，落在文件行、空白处、自身、原父目录或子目录时不再触发复制或移动，多根工作区根目录也不再允许被拖出；移动后同步更新已打开的标签页、缓冲区与目录展开状态。
@@ -61,6 +71,83 @@ User-facing changes are grouped by release. Earlier releases are documented on t
 - 在工具栏或按 `Cmd+Shift+L` 打开 Git 日志。修复合并历史中的重复轨道，工作区改动支持在目录树与平铺列表之间切换。
 - 终端默认沿用原面板，可在「设置 → Beta 功能」中开启带标签页和分屏的「新终端面板」。修复终端内 Esc 和行首、行尾编辑快捷键的传递。
 - 十六进制视图支持分段读取、搜索和复制大文件。保存时会检测磁盘上的并发改动，避免覆盖其他程序刚写入的内容。
+
+## 0.4.5
+
+### Fixed
+
+- Fix release ABI verification failing with `Argument list too long`: large `readelf` symbol data (and macOS `otool` output) is now read by Python from temporary files instead of command-line arguments. v0.4.4 was never published; its changes first ship in this release. — by DevinBot
+
+## 0.4.4
+
+### Added
+
+- Open binary files as read-only text from the hex viewer with **Open as Text**; invalid UTF-8 and NUL bytes show as `�`, and the file cannot be saved over. — by [@wibus-wee](https://github.com/wibus-wee) in [#318](https://github.com/wibus-wee/see/pull/318)
+- Add hot-reloading JSON color themes from the themes folder, **New Theme Draft…**, and **Import VS Code Theme…** with a preview before saving; add declarative extensions whose capabilities are approved per version and can be revoked. — by [@wibus-wee](https://github.com/wibus-wee) in [#306](https://github.com/wibus-wee/see/pull/306)
+- Add Settings → Modules switches that shut down Git, terminal, remote, language-server and extension subsystems when turned off, independent terminal light/dark appearance with a minimum contrast floor, restart after a terminal process exits, and consent before activating a project environment. — by [@wibus-wee](https://github.com/wibus-wee) in [#306](https://github.com/wibus-wee/see/pull/306)
+- Keep code navigation working without a language server: definitions, references, file symbols, outline, breadcrumbs and method navigation fall back to in-process static indexing with unsaved-buffer overlays; invoking definition on a declaration flips to references; runtime grammars run within step budgets. — by [@wibus-wee](https://github.com/wibus-wee) in [#309](https://github.com/wibus-wee/see/pull/309)
+- Add external formatter chains and zero-execution task discovery across ecosystems; task and formatter runs require approval bound to the exact command, arguments, working directory and environment, refuse executables inside the workspace, terminate process trees and cap output; format-on-save uses a short timeout and applies changed lines as one undo step. — by [@wibus-wee](https://github.com/wibus-wee) in [#310](https://github.com/wibus-wee/see/pull/310)
+- Extend the command line with stat-first `file:line:col`, `file(line,col)`, `#L10C5` and trailing line/column targets, multiple targets and new files, `-a`/`--add`, `--merge`, `-n`/`--new-instance`, and `-w`/`--wait`; `see -` streams standard input into a live read-only tab that becomes an editable untitled buffer at EOF. — by [@wibus-wee](https://github.com/wibus-wee) in [#311](https://github.com/wibus-wee/see/pull/311)
+- Add opt-in modal keyboard navigation (`modalEnabled` in `config.json`) across the editor and panels, with operators, text objects, dot-repeat, registers, recordings, marks and Ex commands. — by [@wibus-wee](https://github.com/wibus-wee) in [#311](https://github.com/wibus-wee/see/pull/311)
+- Make diff review editable and resilient: workspace diffs bind live buffers, large diffs fall back from Myers to anchor alignment, split diffs align by scroll knots, and a combined uncommitted-changes tab loads visible sections first; partial staging and Undo Last Commit verify the index preimage/HEAD with compare-and-swap; blame shifts locally while typing and refreshes without clearing; preview zoom stays anchored at the pointer and live previews keep the last valid frame while text is temporarily invalid; the color picker writes back as one undo step. — by [@wibus-wee](https://github.com/wibus-wee) in [#312](https://github.com/wibus-wee/see/pull/312)
+- Add **What's New…** and **Copy Diagnostic Info** to the app menu, show a post-update notice with sanitized notes for every version since the last launch, and warn when See runs from a read-only or translocated location. — by [@wibus-wee](https://github.com/wibus-wee) in [#314](https://github.com/wibus-wee/see/pull/314)
+- Separate shareable preferences from machine-local state: **Export Settings…** and **Import Settings…** move only preferences and strip local trust and approval records; portable mode activates when a `data/` folder sits beside the executable and can copy host preferences without changing host files; add a Settings keymap preset. — by [@wibus-wee](https://github.com/wibus-wee) in [#306](https://github.com/wibus-wee/see/pull/306)
+- Open large documents with bounded memory using a disk-backed store with sparse checkpoints, incremental typing and windowed syntax highlighting; detect BOM, UTF-8, UTF-16 and locale-hinted legacy encodings, save supported encodings back losslessly, and open damaged UTF-8 read-only with replacement characters; the hex viewer uses a bounded virtualized list. — by [@wibus-wee](https://github.com/wibus-wee) in [#307](https://github.com/wibus-wee/see/pull/307)
+- Share one exclusion rule set across the file tree, Quick Open, search and file watching, including nested `.gitignore`, `.ignore` and VS Code exclude rules; search unsaved buffers, time-slice in-file find with a bounded match window, expand regex capture groups in replacements, and verify the searched lines before workspace replace writes. — by [@wibus-wee](https://github.com/wibus-wee) in [#308](https://github.com/wibus-wee/see/pull/308)
+- Harden release publishing: pin the tagged commit across jobs, require the protected release environment, verify the asset matrix and Linux/macOS ABI baselines, and assemble a draft release with unified `SHA256SUMS` and SLSA provenance attestations. — by [@wibus-wee](https://github.com/wibus-wee) in [#314](https://github.com/wibus-wee/see/pull/314)
+
+### Fixed
+
+- Keep the editor find bar below reading-position pins, including stacked pin rows, so the pins no longer cover it. — by [@xixijay1988](https://github.com/xixijay1988) in [#304](https://github.com/wibus-wee/see/pull/304)
+- Fix the canary release job's `SHA256SUMS` generation for nested build artifacts so artifacts are checksummed instead of failing on directories. — by [@wibus-wee](https://github.com/wibus-wee) in [#316](https://github.com/wibus-wee/see/pull/316)
+- Fix the blank gap at the bottom of the hex viewer by backing it with the native virtualized list, keeping a bounded row window for multi-GiB files. — by [@wibus-wee](https://github.com/wibus-wee) in [#317](https://github.com/wibus-wee/see/pull/317)
+
+## 0.4.3
+
+### Fixed
+
+- Keep the project navigator's scroll position when expanding folders or refreshing file rows, instead of jumping back toward the start. — by [@xixijay1988](https://github.com/xixijay1988) in [#298](https://github.com/wibus-wee/see/pull/298)
+- Close the workspace window with Cmd+Shift+W on macOS while keeping open tabs in the window, and keep Cmd+Shift+W closing a terminal tab while a terminal has focus. — by [@wibus-wee](https://github.com/wibus-wee) in [#299](https://github.com/wibus-wee/see/pull/299)
+
+## 0.4.2
+
+### Changed
+
+- Hide a moved navigator view from the primary sidebar bar, and let its right-sidebar tab be dragged back or moved back from its context menu. — by [@wibus-wee](https://github.com/wibus-wee) in [#293](https://github.com/wibus-wee/see/pull/293)
+- Center tree disclosure chevrons in their arrow box. — by [@wibus-wee](https://github.com/wibus-wee) in [#293](https://github.com/wibus-wee/see/pull/293)
+- Reduce the height of Git log rows so more commits fit, and keep the commit table's scroll position across selection and reloads. — by [@wibus-wee](https://github.com/wibus-wee) in [#293](https://github.com/wibus-wee/see/pull/293)
+
+### Fixed
+
+- Keep crowded file tabs readable: tabs now size to their content within the existing bounds instead of collapsing every label to an ellipsis, overflowing tabs scroll sideways with the mouse wheel while keeping their scroll position across rebuilds, and the maximized editor's restore button stays reachable outside the scrollable strip. — by [@xixijay1988](https://github.com/xixijay1988) in [#295](https://github.com/wibus-wee/see/pull/295)
+- Make the right-sidebar File and History inspectors follow the focused file, refresh when history loads, and resolve symlinked workspace paths. — by [@wibus-wee](https://github.com/wibus-wee) in [#293](https://github.com/wibus-wee/see/pull/293)
+- Open a diagnostic's file when clicking a Problems row for a file that is not open. — by [@wibus-wee](https://github.com/wibus-wee) in [#293](https://github.com/wibus-wee/see/pull/293)
+- Keep the commit file diff scrollable while unchanged lines are expanded. — by [@wibus-wee](https://github.com/wibus-wee) in [#293](https://github.com/wibus-wee/see/pull/293)
+- Make reference and definition peeks render at the editor's size, close from their close button or with Escape, and show without opening the bottom panel. — by [@wibus-wee](https://github.com/wibus-wee) in [#293](https://github.com/wibus-wee/see/pull/293)
+- Keep the file navigator's scroll position when a clicked tree row activates after its preview finishes loading, instead of recentering the tree. — by [@wibus-wee](https://github.com/wibus-wee)
+- Reserve the Git change-bar gutter while a file's committed version is still loading, so the editor's text origin does not move when it arrives. — by [@wibus-wee](https://github.com/wibus-wee)
+
+## 0.4.1
+
+### Added
+
+- Choose a sidebar density preset or customize sidebar text size and row height in Settings → Appearance. — by [@wibus-wee](https://github.com/wibus-wee) in [#285](https://github.com/wibus-wee/see/pull/285)
+
+### Changed
+
+- Open Settings in a larger window so the sidebar density previews and custom controls have more room. — by [@wibus-wee](https://github.com/wibus-wee) in [#286](https://github.com/wibus-wee/see/pull/286)
+- Show a linked worktree's changes in **Working Copy** only after choosing it from **Repositories → Worktrees**, so unchosen checkouts are neither scanned nor counted. — by [@wibus-wee](https://github.com/wibus-wee)
+
+### Fixed
+
+- Open a folder or file passed as the executable's lone positional argument, as desktop launchers and `open --args` pass it, instead of dropping the path. — by [@wibus-wee](https://github.com/wibus-wee) in [#287](https://github.com/wibus-wee/see/pull/287)
+- Keep the file navigator's scroll position when opening a row that is already visible, instead of recentering or rebuilding the tree under the pointer. — by [@wibus-wee](https://github.com/wibus-wee) in [#289](https://github.com/wibus-wee/see/pull/289)
+- Make Go to Definition, Peek Definition, Find, Save, and the inspector act on the editor group the user clicked into, rather than the group the keyboard had left. — by [@wibus-wee](https://github.com/wibus-wee) in [#292](https://github.com/wibus-wee/see/pull/292)
+- Keep Cmd+click and the context menu's definition actions in the group a tab was dragged or moved to, instead of opening the definition in the group the tab came from. — by [@wibus-wee](https://github.com/wibus-wee) in [#292](https://github.com/wibus-wee/see/pull/292)
+- Move the terminal split-pane focus outline with the keyboard and focus the new pane after splits and tab changes. — by [@wibus-wee](https://github.com/wibus-wee) in [#288](https://github.com/wibus-wee/see/pull/288)
+- Restore dragging terminal split-pane dividers and double-clicking them back to an even split. — by Amp
+- Restore editor shortcuts after focus returns from an open terminal; a stale terminal focus snapshot no longer blocks non-terminal shortcuts until the panel closes. — by [@xixijay1988](https://github.com/xixijay1988) in [#291](https://github.com/wibus-wee/see/pull/291)
+- Keep long terminal titles inside their tabs, shrinking the directory detail before the title. — by [@wibus-wee](https://github.com/wibus-wee)
 
 ## 0.4.0
 

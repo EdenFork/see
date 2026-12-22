@@ -48,12 +48,12 @@ func writeGzipFile(t *testing.T, path, content string) {
 func TestFindXcodeProjectsInWorkspace(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"App/Arise.xcodeproj/project.pbxproj":               "",
-		"WithWS/Demo.xcodeproj/project.pbxproj":             "",
-		"WithWS/Demo.xcworkspace/contents.xcworkspacedata":  "<Workspace/>",
-		"Configured/One.xcodeproj/project.pbxproj":          "",
-		"Configured/buildServer.json":                       "{}\n",
-		"Packages/Lib/Package.swift":                        "// swift-tools-version: 5.9\n",
+		"App/Arise.xcodeproj/project.pbxproj":              "",
+		"WithWS/Demo.xcodeproj/project.pbxproj":            "",
+		"WithWS/Demo.xcworkspace/contents.xcworkspacedata": "<Workspace/>",
+		"Configured/One.xcodeproj/project.pbxproj":         "",
+		"Configured/buildServer.json":                      "{}\n",
+		"Packages/Lib/Package.swift":                       "// swift-tools-version: 5.9\n",
 	})
 	projects := FindXcodeProjectsInWorkspace(root)
 	if len(projects) != 3 {
@@ -85,8 +85,8 @@ func TestDiscoverXcodeDerivedData(t *testing.T) {
 </dict></plist>`, ws)
 	}
 	writeFiles(t, root, map[string]string{
-		"Arise.xcodeproj/project.pbxproj":                  "",
-		"build/DerivedData/info.plist":                     plist(projBundle),
+		"Arise.xcodeproj/project.pbxproj":                   "",
+		"build/DerivedData/info.plist":                      plist(projBundle),
 		"build/DerivedData/Logs/Build/recent.xcactivitylog": "log",
 	})
 	writeFiles(t, globalRoot, map[string]string{

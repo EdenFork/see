@@ -100,19 +100,25 @@ func (a *App) requestSymbolHighlights(target symbolHighlightTarget, seq uint64, 
 	}
 	ctx, cancel := context.WithTimeout(a.wsCtx, 10*time.Second)
 	a.symbolHighlights.cancel = cancel
-	go func() {
+	a.safeGo("app/symbol_highlight/requestSymbolHighlights", func() {
 		defer cancel()
 		c, err := m.Get(ctx)
 		if err != nil {
+			a.logLSPWorkerError(m, "symbol-highlights", err)
 			return
 		}
 		p, ok := c.(documentHighlightsProvider)
-		if !ok || !p.HasDocumentHighlights() || m.Sync(ctx, c, uri, snap) != nil {
+		if !ok || !p.HasDocumentHighlights() {
+			return
+		}
+		if err := m.Sync(ctx, c, uri, snap); err != nil {
+			a.logLSPWorkerError(m, "symbol-highlights", err)
 			return
 		}
 		enc := c.Encoding()
 		highlights, err := p.DocumentHighlights(ctx, uri, scopeLSPPosition(snap, offset, enc))
 		if err != nil {
+			a.logLSPWorkerError(m, "symbol-highlights", err)
 			return
 		}
 		a.post.Post(func() {
@@ -137,5 +143,5 @@ func (a *App) requestSymbolHighlights(target symbolHighlightTarget, seq uint64, 
 			}
 			bumpGitView(s.revision)
 		})
-	}()
+	})
 }

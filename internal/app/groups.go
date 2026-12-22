@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"see/internal/ipc"
 	"see/internal/lsp"
 	"see/internal/workspace"
 	"see/locales"
@@ -40,6 +41,11 @@ type group struct {
 	hexControls     map[string]*hexControl
 	diffs           map[string]*gitDiffTab
 	tabSel          *ui.Signal[int]
+	tabScroll       *ui.ScrollState
+	tabRevealValid  bool
+	tabRevealIndex  int
+	tabRevealWidth  int
+	tabRevealPath   string
 	focusHandle     ui.Element
 	textFocusHandle ui.Element
 	relatedHandle   ui.Element
@@ -66,7 +72,8 @@ type group struct {
 	caretAnchor    ui.Point
 	regexAction    regexActionCache
 	// pin is the reading-position pin of the editor's top line.
-	pin readingPin
+	pin       readingPin
+	pinHeight *ui.Signal[float32]
 }
 
 type previewTransition struct {
@@ -76,6 +83,7 @@ type previewTransition struct {
 	replaceable bool
 	focusSeq    uint64
 	focusEditor bool // the opener asked the keyboard for it, as Open Quickly
+	fromTree    bool // the opener came from an already visible tree row
 }
 
 // goTo is a place to show in a document: a position of the buffer, or
@@ -197,6 +205,10 @@ func (a *App) finishPendingPreview(d *doc) {
 		if a.docs[d.path] != d || g.has(d.path) || !g.has(p.outgoing) || g.active != p.outgoing || a.focus != g || g.focusSeq != p.focusSeq {
 			a.cancelPendingPreview(g)
 			return
+		}
+		if p.fromTree {
+			a.suppressReveal++
+			defer func() { a.suppressReveal-- }()
 		}
 		replace := p.replaceable && g.preview == p.replaced && g.has(p.replaced)
 		at := -1
@@ -678,18 +690,22 @@ func (a *App) closeTab(g *group, path string) {
 		v.search.note, v.search.noteErr = searchEditText("searchEditCloseDirty"), true
 		return
 	}
+	var closedDiff *gitDiffTab
 	if isDiffTab(path) {
-		if d := g.diffs[path]; d != nil && d.review != nil {
-			if d.review.mutating {
-				return
+		if d := g.diffs[path]; d != nil {
+			if d.review != nil {
+				if d.review.mutating {
+					return
+				}
+				if d.review.cancel != nil {
+					d.review.cancel()
+				}
 			}
-			if d.review.cancel != nil {
-				d.review.cancel()
-			}
+			closedDiff = d
 		}
 		delete(g.diffs, path)
 	}
-	if d := a.docs[docPath]; d != nil && d.buf != nil && d.buf.Modified() {
+	if d := a.docs[docPath]; d != nil && d.buf != nil && d.buf.Modified() && d.stdinStreamPath == "" {
 		last := true
 		for _, other := range a.groups() {
 			if (other != g && other.hasDocument(docPath)) || (other == g && ((path != docPath && other.has(docPath)) || (path == docPath && other.has(markdownTab(docPath))))) {
@@ -697,7 +713,14 @@ func (a *App) closeTab(g *group, path string) {
 				break
 			}
 		}
-		if last && a.guardDirty([]*doc{d}, func() { a.closeTab(g, path) }) {
+		isPreview := path != docPath
+		if last && a.guardDirty([]*doc{d}, func() {
+			closePath := d.path
+			if isPreview {
+				closePath = markdownTab(d.path)
+			}
+			a.closeTab(g, closePath)
+		}) {
 			return
 		}
 	}
@@ -711,6 +734,16 @@ func (a *App) closeTab(g *group, path string) {
 	g.mru = slices.DeleteFunc(g.mru, func(p string) bool { return p == path })
 	g.cycle = slices.DeleteFunc(g.cycle, func(p string) bool { return p == path })
 	if !g.hasDocument(docPath) {
+		if d := a.docs[docPath]; d != nil {
+			if d.stdinCancel != nil {
+				d.stdinCancel()
+				d.stdinCancel = nil
+			}
+			if d.stdinStreamPath != "" {
+				_ = ipc.SignalStdinCancel(d.stdinStreamPath)
+				d.stdinStreamPath = ""
+			}
+		}
 		if cs := a.completions[g.id]; cs != nil && cs.path == docPath {
 			a.cancelCompletions(g, cs.editor)
 		}
@@ -737,6 +770,9 @@ func (a *App) closeTab(g *group, path string) {
 		}
 	}
 	a.releaseIfUnused(docPath)
+	if closedDiff != nil && !a.hasDiffTab(closedDiff) {
+		a.releaseWaitDiff(closedDiff)
+	}
 	if a.root == "" && len(a.docs) == 0 && !a.hasTabs() {
 		a.host.SetTitle(appName())
 	}
@@ -764,6 +800,7 @@ func (a *App) releaseIfUnused(path string) {
 	stopLoadingIndicator(d)
 	a.captureCurrentLocalHistory(d)
 	delete(a.docs, path)
+	a.releaseWaitDoc(d)
 	if a.root == "" && !d.untitled {
 		releaseStandalonePathIfIdle(a, d, path)
 	}
@@ -916,7 +953,10 @@ func (a *App) moveTab(from *group, path string, to *group, s side, at int) {
 			to.eds[path] = ed
 		}
 		if d := a.docs[path]; d != nil {
-			ed.OnCompletion = func(req editor.CompletionRequest) { a.requestCompletions(to, d, ed, req) }
+			// The editor goes with the tab, so its callbacks must name the
+			// group it shows in now: Cmd+click and the context menu would
+			// otherwise act where the tab came from.
+			a.bindEditor(to, d, ed)
 		}
 	}
 	if hasPend {

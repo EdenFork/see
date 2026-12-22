@@ -25,8 +25,13 @@ import (
 // there is one: the navigator selector bar, then the navigator chosen.
 func (a *App) navigatorPane(vibrant ui.Reader[bool]) {
 	pane := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(func() style.Color { return sidebarColor(vibrant.Get()) }))
+	pane.OnDragOver(func(_ *navigatorDrag, _ bool) {})
+	pane.OnDrop(func(drag *navigatorDrag, _ ui.Point) { a.queueNavigatorLeftDrop(drag) })
 	pane.Children(func() {
-		a.navigatorBar()
+		ui.DynamicOn(func() int {
+			a.rightNavigatorRevision().Get()
+			return a.rightNavigator
+		}, func(int) { a.navigatorBar() })
 		ui.DynamicOn(a.navigator.Get, a.navigatorContent)
 	})
 }
@@ -106,21 +111,48 @@ func navigatorCountBadge(count int) {
 	})
 }
 
-// navigatorDrag is a whole sidebar view being moved to the secondary
-// sidebar, rather than a row inside that view.
+// navigatorDrag is a whole sidebar view being moved between the primary
+// sidebar and the secondary one, rather than a row inside that view.
+// fromRight marks a view dragged out of the right sidebar to move back.
 type navigatorDrag struct {
 	navigator int
+	fromRight bool
 }
 
-func (a *App) queueNavigatorDrop(navigator int) {
-	a.queueDropAction(func() { a.moveNavigatorRight(navigator) })
+func (a *App) rightNavigatorRevision() *ui.Signal[uint64] {
+	if a.rightNavRev == nil {
+		a.rightNavRev = ui.NewSignal(uint64(0))
+	}
+	return a.rightNavRev
 }
 
-func (a *App) moveNavigatorRight(navigator int) {
-	if navigator < navFiles || navigator > navBookmarks {
+func (a *App) setRightNavigator(navigator int) {
+	if a.rightNavigator == navigator {
 		return
 	}
 	a.rightNavigator = navigator
+	bumpGitView(a.rightNavigatorRevision())
+}
+
+func (a *App) queueNavigatorDrop(drag *navigatorDrag) {
+	if drag == nil || drag.fromRight {
+		return
+	}
+	a.queueDropAction(func() { a.moveNavigatorRight(drag.navigator) })
+}
+
+func (a *App) queueNavigatorLeftDrop(drag *navigatorDrag) {
+	if drag == nil || !drag.fromRight {
+		return
+	}
+	a.queueDropAction(func() { a.moveNavigatorLeft(drag.navigator) })
+}
+
+func (a *App) moveNavigatorRight(navigator int) {
+	if navigator < navFiles || navigator > navBookmarks || navigator == a.rightNavigator {
+		return
+	}
+	a.setRightNavigator(navigator)
 	bumpGitView(a.rightSidebarLayoutRev)
 	a.setRightSidebarOpen(true)
 	a.setRightSidebarTab(rightSidebarNavigatorTab)
@@ -134,6 +166,53 @@ func (a *App) moveNavigatorRight(navigator int) {
 	}
 }
 
+// moveNavigatorLeft returns the view moved into the right sidebar to the
+// primary sidebar and shows it there.
+func (a *App) moveNavigatorLeft(navigator int) {
+	if navigator != a.rightNavigator || navigator < navFiles || navigator > navBookmarks {
+		return
+	}
+	a.setRightNavigator(navNone)
+	if a.rightSidebar.layout.Tab == rightSidebarNavigatorTab {
+		a.setRightSidebarTab("quickhelp")
+	} else {
+		a.saveRightSidebarSoon()
+	}
+	bumpGitView(a.rightSidebarLayoutRev)
+	a.navigator.Set(navigator)
+	a.sidebarOff.Set(false)
+	switch navigator {
+	case navGit:
+		a.refreshGitForUser()
+	case navProblems:
+		a.startProjectDiagnostics()
+	}
+}
+
+// navigatorBarIDs are the views the primary selector shows: every
+// navigator but the one moved to the right sidebar.
+func (a *App) navigatorBarIDs() []int {
+	ids := make([]int, 0, navBookmarks+1)
+	for navigator := navFiles; navigator <= navBookmarks; navigator++ {
+		if navigator == navGit && a.cfg != nil && !a.cfg.Modules.GitEnabled() {
+			continue
+		}
+		if navigator != a.rightNavigator {
+			ids = append(ids, navigator)
+		}
+	}
+	return ids
+}
+
+func navigatorBarIndex(ids []int, navigator int) int {
+	for i, id := range ids {
+		if id == navigator {
+			return i
+		}
+	}
+	return 0
+}
+
 // thumbSpring moves the navigator bar's thumb: quick, with a little
 // bounce at the end.
 var thumbSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.2}}
@@ -141,12 +220,13 @@ var thumbSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Mil
 // navigatorBar switches between sidebar navigators.
 func (a *App) navigatorBar() {
 	c := ui.Current()
+	ids := a.navigatorBarIDs()
 	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 10, 10, 10)).Children(func() {
 		const segW, segGap = 38, 2
-		segments := make([]navigatorSegment, 0, navBookmarks+1)
-		for navigator := navFiles; navigator <= navBookmarks; navigator++ {
+		segments := make([]navigatorSegment, len(ids))
+		for i, navigator := range ids {
 			icon, label := navigatorViewSpec(navigator)
-			segments = append(segments, navigatorSegment{icon: icon, label: label})
+			segments[i] = navigatorSegment{icon: icon, label: label}
 		}
 
 		pill := ui.Row().Style(style.Width(style.Fill), style.Height(30), style.Radius(15), style.Overflow(style.Clip), style.Background(style.Palette.Text.Alpha(0.06)))
@@ -164,8 +244,14 @@ func (a *App) navigatorBar() {
 				index int
 				width float32
 			}
+			// selected is the index of chosen among the shown segments;
+			// a moved view has none, so the bar's order shifts with it.
+			selected := ui.NewSignal(navigatorBarIndex(ids, a.navigator.Peek()))
+			ui.Watch(func() int {
+				return navigatorBarIndex(ids, a.navigator.Get())
+			}, func(index, _ int) { selected.Set(index) })
 			ui.Watch(func() selectionLayout {
-				return selectionLayout{a.navigator.Get(), size.Get().Width}
+				return selectionLayout{selected.Get(), size.Get().Width}
 			}, func(current, _ selectionLayout) {
 				if current.width <= 0 {
 					return
@@ -179,31 +265,36 @@ func (a *App) navigatorBar() {
 				}
 			})
 			view.Children(func() {
-				parts := ui.SegmentedBase(a.navigator)
+				parts := ui.SegmentedBase(selected)
 
 				parts.Group.Key("navigator").Style(style.Height(30), style.Padding(3), style.Gap(segGap)).Label(locales.MsgNavigator())
 
-				at := ui.AnimateTo(func() float32 { return float32(a.navigator.Get()) }, thumbSpring)
+				at := ui.AnimateTo(func() float32 { return float32(selected.Get()) }, thumbSpring)
 				parts.Group.Children(func() {
 					ui.Box().Key("navigator-thumb").Style(style.Position(style.Absolute), style.InsetStart(func() float32 { return 3 + at.Get()*(segW+segGap) }), style.Top(3), style.Width(segW), style.Height(24), style.Radius(12), style.ZIndex(-1)).Material(glass.Glass{Interactive: true}).PassThrough(true)
-					counts := make([]int, len(segments))
-					counts[navGit] = a.gitUncommittedCount()
+					counts := make([]int, len(ids))
+					for i, navigator := range ids {
+						if navigator == navGit {
+							counts[i] = a.gitUncommittedCount()
+						}
+					}
 					for i, s := range segments {
 						i, s := i, s
+						navigator := ids[i]
 
 						seg := parts.Segment().Style(style.Width(segW), style.Height(24), style.Radius(12), style.Justify(style.Center)).Label(s.label).Tooltip(s.label)
-						seg.Drag(&navigatorDrag{navigator: i}).OnDragging(func(dragging bool) {
+						seg.Drag(&navigatorDrag{navigator: navigator}).OnDragging(func(dragging bool) {
 							a.navigatorDragging = dragging
 							bumpGitView(a.rightSidebarLayoutRev)
 						})
 						seg.Children(func() {
 							ui.Dynamic(func() {
 								color := colors().Muted
-								if i == a.navigator.Get() {
+								if selected.Get() == i {
 									color = colors().Text
 								}
 								symbolIcon(s.icon, 14, color)
-								if i == navGit && counts[i] > 0 {
+								if navigator == navGit && counts[i] > 0 {
 									navigatorCountBadge(counts[i])
 								}
 							})
@@ -212,14 +303,13 @@ func (a *App) navigatorBar() {
 				})
 
 				parts.Group.OnChange(func() {
-					if a.navigator.Get() == a.rightNavigator {
-						a.rightNavigator = navNone
-						bumpGitView(a.rightSidebarLayoutRev)
-						if a.rightSidebar.layout.Tab == rightSidebarNavigatorTab {
-							a.setRightSidebarTab("quickhelp")
-						}
+					i := selected.Peek()
+					if i < 0 || i >= len(ids) {
+						return
 					}
-					switch a.navigator.Get() {
+					navigator := ids[i]
+					a.navigator.Set(navigator)
+					switch navigator {
 					case navGit:
 						a.refreshGitForUser()
 					case navProblems:
@@ -297,7 +387,7 @@ func (a *App) projectNavigatorContent() {
 
 // treeHeading is the navigator's title, with the filter count and tree actions.
 func (a *App) treeHeading() {
-	ui.Box().Style(style.Width(style.Fill), style.Padding(navigatorContentTop, sidebarInset, 4, sidebarInset)).Children(func() {
+	ui.Box().Style(style.Width(style.Fill), style.Padding(navigatorContentTop-2, sidebarInset, 2, sidebarInset)).Children(func() {
 		row := ui.Row().Style(style.Width(style.Fill), style.Padding(2, 2, 2, 6), style.Radius(6), style.Gap(6), style.Align(style.Center))
 		if !a.isCodeWorkspace() && len(a.workspaceFolders) <= 1 && a.root != "" {
 			a.attachTreeFolderDrop(row, a.root)
@@ -338,39 +428,6 @@ func (a *App) treeHeading() {
 			})
 		})
 	})
-}
-
-func (a *App) treeDropCopyMode() bool {
-	if c := ui.Current(); c != nil {
-		return c.Modifiers()&ui.Alt != 0
-	}
-	if a.ctx != nil {
-		return a.ctx.Modifiers()&ui.Alt != 0
-	}
-	return false
-}
-
-func (a *App) attachTreeFolderDrop(row ui.Element, dir string) {
-	nativeOver, localOver := ui.NewSignal(false), ui.NewSignal(false)
-	row.OnFileDrop(func(paths []string) { a.copyInto(dir, paths) })
-	row.OnDrop(func(v *tabDrag, _ ui.Point) {
-		if a.canDropIntoTreeDir(v, dir) {
-			copyMode := a.treeDropCopyMode()
-			a.queueDropAction(func() {
-				a.requestTreeDrop(v.path, dir, copyMode)
-			})
-		}
-	})
-	row.OnDragOver(func(v *tabDrag, over bool) {
-		localOver.Set(over && a.canDropIntoTreeDir(v, dir))
-	})
-	row.OnFileDragOver(nativeOver.Set)
-	row.Style(style.Dynamic(func() style.Attr {
-		if nativeOver.Get() || localOver.Get() {
-			return style.Background(colors().DropZone)
-		}
-		return style.Of()
-	}))
 }
 
 // glyphButton is an icon button of a heading: smaller than the toolbar's,
@@ -469,6 +526,14 @@ func (a *App) revealInProjectNavigator(path string) {
 
 func (a *App) fileTree(roots []string) {
 	f := &a.filter
+	anchor := ""
+	sameQuery := f.list != nil && f.listQuery == f.query
+	f.listQuery = f.query
+	if sameQuery && len(f.rows) > 0 {
+		if first, _ := f.list.Visible(); first >= 0 && first < len(f.rows) {
+			anchor = f.rows[first]
+		}
+	}
 	items := func() []string {
 		f.revision.Get()
 		return roots
@@ -511,6 +576,14 @@ func (a *App) fileTree(roots []string) {
 		return selectedTreeRows(items(), children, a.treeOpen)
 	}, func(rows, _ []string) {
 		f.rows = rows
+		if anchor != "" {
+			if a.reveal == "" {
+				if i := slices.Index(f.rows, anchor); i >= 0 {
+					tree.ScrollTo(i, style.Start)
+				}
+			}
+			anchor = ""
+		}
 		if i := slices.Index(f.rows, a.reveal); i >= 0 && a.reveal != "" {
 			f.selected.Set(a.reveal)
 			tree.ScrollTo(i, style.Center)
@@ -522,13 +595,20 @@ func (a *App) fileTree(roots []string) {
 }
 
 // The chosen row is already visible, so opening it need not reposition the tree.
+// Opening activates the tab, which would otherwise reveal the file in
+// the tree (expand, rebuild, and scroll it to the centre) from inside
+// the open; suppress that reveal for the duration, because clearing
+// a.reveal afterwards is too late: the rebuild it triggers has
+// already run by then.
 func (a *App) openFromTree(path string, preview bool) {
 	a.git.diffSeq++
+	a.suppressReveal++
 	if preview {
 		a.previewOpen(path)
 	} else {
 		a.userOpen(path)
 	}
+	a.suppressReveal--
 	if a.filter.selected != nil {
 		a.filter.selected.Set(path)
 	}
@@ -639,7 +719,7 @@ func (a *App) treeItem(p string) {
 		if d := a.docs[p]; d != nil && d.gone {
 			t.Style(style.Strikethrough(true))
 		}
-		if rel, err := filepath.Rel(a.git.root, p); err == nil && a.git.root != "" && !isWorkspaceRoot {
+		if rel, err := filepath.Rel(a.git.root, p); err == nil && a.git.root != "" && !isWorkspaceRoot && (a.cfg == nil || a.cfg.Modules.GitEnabled()) {
 			status := a.git.decor[filepath.Join(a.git.root, rel)]
 			// A row hiding nested files marks their changes as a folder marks
 			// those inside it: with a dot, since the row is not what changed.
@@ -815,6 +895,18 @@ func (a *App) findNavigator() {
 				} else {
 					glyphButton(icons.Expand, locales.MsgExpandAllResults(), locales.MsgExpandAllResults(), false, false).OnClick(f.expandAll)
 				}
+				treeMode := f.compactTree != nil && f.compactTree.Get()
+				glyphButton(icons.Folder, "View as Directory Tree", "Toggle Compact Directory Tree", treeMode, false).OnClick(func() {
+					if f.compactTree == nil {
+						return
+					}
+					next := !f.compactTree.Peek()
+					f.compactTree.Set(next)
+					if next && !f.collapseNew {
+						a.expandCompactFindDirs()
+					}
+					f.refreshView()
+				})
 				ui.Button(searchEditText("searchEditOpen")).Style(style.FontSize(11), style.Height(20), style.Padding(1, 7), style.NoShrink(true)).KeepFocus().
 					Disabled(f.running).Tooltip(searchEditText("searchEditOpenHint")).OnClick(a.openSearchEdit)
 			})
@@ -822,11 +914,7 @@ func (a *App) findNavigator() {
 	})
 	ui.Tree(func() []findKey {
 		f.revision.Get()
-		roots := make([]findKey, len(f.results))
-		for i, r := range f.results {
-			roots[i] = findKey{path: r.Path, match: -1}
-		}
-		return roots
+		return a.findRoots()
 	}, treeKey[findKey], func(k findKey) []findKey {
 		f.revision.Get()
 		return a.findChildren(k)
@@ -933,6 +1021,9 @@ func (a *App) savedFindMenu() {
 			if query.Exclude != "" {
 				details = append(details, locales.MsgSavedFindExclude(query.Exclude))
 			}
+			if query.Replacement != "" {
+				details = append(details, "→ "+query.Replacement)
+			}
 			item := m.Item(query.Query).Checked(query == current)
 			if len(details) > 0 {
 				item.Subtitle(strings.Join(details, " · "))
@@ -959,16 +1050,50 @@ func (a *App) findSummary() {
 		return
 	case f.stats.Matches == 0 && !f.running:
 		msg = "No results"
+		if f.stats.BacktrackCappedFiles > 0 {
+			msg += fmt.Sprintf(" (%d hit regex backtrack limit)", f.stats.BacktrackCappedFiles)
+			color = colors().Err
+		}
+		if f.stats.WalkErrors > 0 {
+			msg += fmt.Sprintf(" (%d unreadable)", f.stats.WalkErrors)
+		}
 	default:
 		msg = fmt.Sprintf("%d results in %d files", f.stats.Matches, f.stats.Files)
 		if f.stats.Truncated {
 			msg += " (stopped at the limit)"
 		}
+		if f.stats.BacktrackCappedFiles > 0 {
+			msg += fmt.Sprintf(" (%d hit regex backtrack limit)", f.stats.BacktrackCappedFiles)
+		}
+		if f.stats.WalkErrors > 0 {
+			msg += fmt.Sprintf(" (%d unreadable)", f.stats.WalkErrors)
+		}
 	}
-	ui.Text(msg).Style(style.FontSize(11), style.TextColor(color))
+	ui.Column().Style(style.Gap(2)).Children(func() {
+		ui.Text(msg).Style(style.FontSize(11), style.TextColor(color))
+		if f.walkFallbackNote != "" {
+			ui.Text(f.walkFallbackNote).Style(style.FontSize(10), style.TextColor(dimColor))
+		}
+	})
 }
 
 func (a *App) findRow(k findKey) {
+	if k.dir {
+		tree := a.ensureCompactFindTree()
+		node := tree.nodes[k]
+		if node == nil {
+			return
+		}
+		row := ui.Row().Style(style.Grow(1), style.Height(a.sidebarRowHeight), style.Gap(6), style.Align(style.Center))
+		row.Children(func() {
+			ui.Dynamic(func() { symbolIcon(icons.Folder, a.sidebarIconSize(), colors().Muted) })
+			ui.Text(node.label).Style(style.FontSize(a.sidebarFontSize), style.FontWeight(500), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1)).TruncateMiddle()
+			ui.Box().Style(style.Grow(1))
+			ui.Text(fmt.Sprint(node.totalMatches)).Style(style.FontSize(a.sidebarFontSize), style.TextColor(mutedColor), style.Padding(0, 6), style.Radius(8), style.Background(pillColor))
+		})
+		row.OnClick(func() { a.find.selected.Set(k); a.find.toggleFindKey(k) })
+		return
+	}
 	file := a.findFile(k.path)
 	if file == nil || k.match >= len(file.Matches) {
 		return
@@ -978,13 +1103,18 @@ func (a *App) findRow(k findKey) {
 		row.Children(func() {
 			ui.Dynamic(func() { fileIcon(filepath.Base(k.path), a.sidebarIconSize()) })
 			ui.Text(filepath.Base(k.path)).Style(style.FontSize(a.sidebarFontSize), style.FontWeight(500), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.NoShrink(true)).TruncateMiddle()
-			if dir := filepath.Dir(a.workspacePath(k.path)); dir != "." {
-				ui.Text(dir).Style(style.FontSize(a.sidebarFontSize), style.TextColor(dimColor), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1)).TruncateMiddle()
+			if !(a.find.compactTree != nil && a.find.compactTree.Peek()) {
+				if dir := filepath.Dir(a.workspacePath(k.path)); dir != "." {
+					ui.Text(dir).Style(style.FontSize(a.sidebarFontSize), style.TextColor(dimColor), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1)).TruncateMiddle()
+				}
 			}
 			ui.Box().Style(style.Grow(1))
+			if file.FromUnsaved {
+				ui.Text("unsaved").Style(style.FontSize(10), style.TextColor(style.Palette.Accent), style.Padding(0, 5), style.Radius(6), style.Background(pillColor))
+			}
 			ui.Text(fmt.Sprint(len(file.Matches))).Style(style.FontSize(a.sidebarFontSize), style.TextColor(mutedColor), style.Padding(0, 6), style.Radius(8), style.Background(pillColor))
 		})
-		row.OnClick(func() { a.find.selected.Set(k); a.find.toggleFile(k.path) })
+		row.OnClick(func() { a.find.selected.Set(k); a.find.toggleFindKey(k) })
 		return
 	}
 	m := file.Matches[k.match]
@@ -1010,6 +1140,13 @@ func (a *App) findMatchText(k findKey, m search.Match) {
 	before := m.Preview[m.PreStart:m.PreEnd]
 	replacing := a.find.showReplace && a.find.ran == a.find.opts
 	replacement := a.find.replacement
+	if replacing && a.find.opts.Regexp {
+		if len(m.GroupTexts) > 0 {
+			replacement = search.ExpandReplacementWithGroups(replacement, m.GroupTexts, true)
+		} else {
+			replacement = search.ExpandReplacement(replacement, before, []int{0, len(before)}, true)
+		}
+	}
 	row.Children(func() {
 		// A text drops the spaces at its ends: the joins get them as room.
 		gap := func(n int) {

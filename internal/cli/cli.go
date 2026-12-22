@@ -1,18 +1,25 @@
-// Package cli is See's command line: the arguments it takes, and starting
-// the app for a file or a folder as a process of its own, so that the
-// shell that asked is not held open.
+// Package cli is See's command line: stat-first target and coordinate
+// parsing, validation before IPC/spawn, user-private IPC reuse, --wait session
+// tracking, isolated bounded stdin streaming, and launching the app process.
 package cli
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
+	"see/internal/ipc"
 	"see/internal/proc"
+	"see/internal/safego"
 	"see/internal/workspace"
 )
 
@@ -27,42 +34,56 @@ const openGotoArg = "--see-cli-goto"
 // after it.
 const OpenDiffArg = "--see-cli-open-diff"
 
+// OpenMergeArg starts the app process showing a 3-way merge of
+// <ours> <theirs> <base> <result>.
+const OpenMergeArg = "--see-cli-open-merge"
+
 // OpenStdinArg starts the app process with the file holding what the
-// shell's standard input had, which it reads into an untitled document.
+// shell's standard input has, which it reads into an untitled document.
 const OpenStdinArg = "--see-cli-stdin"
+
+// OpenPayloadArg carries a JSON-encoded ipc.OpenPayload when multiple
+// targets, coordinates, --add, or --merge flags are launched on cold start.
+const OpenPayloadArg = "--see-cli-payload"
 
 // RunArg selects CLI mode when a shell launcher starts the executable.
 const RunArg = "--see-cli"
 
-// StdinPath is where `see -` writes the standard input for the app
-// process to pick up, in the user's cache; the last invocation wins.
-func StdinPath() (string, error) {
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "See", "stdin"), nil
-}
-
 const projectUsage = "see --project <absolute folder> --goto <absolute file>:<line>:<column>"
 
-const usage = `Usage: see [file-or-folder]
+const usage = `Usage: see [options] [target...]
        ` + projectUsage + `  (1-based line and UTF-16 column)
-       see --diff <a> <b>     show the diff of two files or directories
-       see -                  read the standard input into an untitled document
-       see --new-window <p>   open in a window of its own, even if it is open`
+       see file[:line[:col]]       open file at 1-based line and column
+       see file(line[,col])        open file at MSVC-style coordinates
+       see file#L10C5              open file at GitHub-style fragment
+       see file 42 [7]             open file at trailing line and column
+       see -a, --add <dir>         add folder to current workspace window
+       see --diff <a> <b>          show the diff of two files or directories
+       see --merge <o> <t> <b> <r> open 3-way merge conflict editor bound to <r>
+       see -                       stream standard input into an untitled buffer
+       see -w, --wait              wait until opened targets/merge close
+       see -n, --new-instance      start an isolated new app instance
+       see --new-window [target]   open in a new window of its own`
 
 var errHelp = fmt.Errorf("help")
 
-// Request describes a path, a location in a project, a diff, or piped input.
+// Request is what an invocation asks for: one or more targets, a location in
+// a project, a diff of two paths, a 3-way merge, standard input, folder
+// addition, wait, or new window/instance.
 type Request struct {
-	Diff      [2]string // the two paths compared; [0] == "" when none
-	Stdin     bool
-	NewWindow bool
-	Path      string // the path to open, or the file stdin is kept in
-	Project   string // the workspace for a --goto request
-	Line      int    // 1-based for --goto, zero for a plain path
-	Column    int    // 1-based UTF-16 code units for --goto
+	Diff        [2]string // the two paths compared; [0] == "" when none
+	Merge       [4]string // ours, theirs, base, result; [0] == "" when none
+	Stdin       bool
+	NewWindow   bool
+	NewInstance bool
+	AddFolder   bool
+	Wait        bool
+	Path        string       // primary path (first target, --goto file, or stdin stream file)
+	Project     string       // the workspace for a --goto request
+	Line        int          // 1-based for --goto, zero for a plain path
+	Column      int          // 1-based UTF-16 code units for --goto
+	RawTargets  []string     // raw target tokens from argv before stat-first resolution
+	Targets     []TargetSpec // resolved targets when parsed/expanded
 }
 
 // The last two colons delimit the location, leaving drive letters and colons
@@ -82,11 +103,45 @@ func parseLocation(s string) (path string, line, column int, err error) {
 	return "", 0, 0, fmt.Errorf("usage: %s (line and column must be positive integers)", projectUsage)
 }
 
-// parse reads the arguments as the shell command does. "-" alone names
-// the standard input, as "--stdin" does.
+// IsEmpty reports whether the request carries no targets, project jump, diff, merge, or stdin.
+func (r Request) IsEmpty() bool {
+	return r.Project == "" && r.Diff[0] == "" && r.Merge[0] == "" && !r.Stdin && len(r.Targets) == 0 && r.Path == ""
+}
+
+func (r Request) toIPCPayload(wd string) ipc.OpenPayload {
+	var targets []ipc.Target
+	for _, t := range r.Targets {
+		targets = append(targets, ipc.Target{
+			Path:        t.Path,
+			Line:        t.Line,
+			Col:         t.Col,
+			HasLocation: t.HasLocation,
+			Create:      t.Create,
+		})
+	}
+	if len(targets) == 0 && r.Path != "" && !r.Stdin {
+		targets = []ipc.Target{{Path: r.Path}}
+	}
+	return ipc.OpenPayload{
+		Targets:        targets,
+		Diff:           r.Diff,
+		Merge:          r.Merge,
+		Project:        r.Project,
+		Line:           r.Line,
+		Column:         r.Column,
+		AddFolder:      r.AddFolder,
+		NewWindow:      r.NewWindow,
+		NewInstance:    r.NewInstance,
+		StdinFile:      map[bool]string{true: r.Path}[r.Stdin],
+		StdinStreaming: r.Stdin,
+		Wait:           r.Wait,
+		WorkingDir:     wd,
+	}
+}
+
+// parse reads CLI flags and raw positional arguments cleanly.
 func parse(args []string) (Request, error) {
 	var req Request
-	onePath := fmt.Errorf("usage: see [file-or-folder]")
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		take := func() (string, bool) {
@@ -101,14 +156,10 @@ func parse(args []string) (Request, error) {
 			if req.Project != "" || req.Line != 0 {
 				return req, fmt.Errorf("usage: %s", projectUsage)
 			}
-			p, ok := take()
-			if !ok {
-				return req, nil
+			for i+1 < len(args) {
+				i++
+				req.RawTargets = append(req.RawTargets, args[i])
 			}
-			if req.Path != "" || i+1 < len(args) {
-				return req, onePath
-			}
-			req.Path = p
 		case arg == "--help" || arg == "-h":
 			return req, errHelp
 		case arg == "--project":
@@ -134,54 +185,82 @@ func parse(args []string) (Request, error) {
 				return req, fmt.Errorf("usage: see --diff <file-or-dir> <file-or-dir>")
 			}
 			req.Diff = [2]string{a, b}
+		case arg == "--merge":
+			var m [4]string
+			for k := range m {
+				v, ok := take()
+				if !ok {
+					return req, fmt.Errorf("usage: see --merge <ours> <theirs> <base> <result>")
+				}
+				m[k] = v
+			}
+			req.Merge = m
 		case arg == "--new-window":
 			req.NewWindow = true
+		case arg == "--new-instance" || arg == "-n":
+			req.NewInstance = true
+		case arg == "--add" || arg == "-a":
+			req.AddFolder = true
+		case arg == "--wait" || arg == "-w":
+			req.Wait = true
 		case arg == "--stdin":
 			req.Stdin = true
 		case strings.HasPrefix(arg, "-") && arg != "-":
 			return req, fmt.Errorf("unknown flag %s\n%s", arg, usage)
 		default:
-			if req.Path != "" {
-				return req, onePath
-			}
-			req.Path = arg
+			req.RawTargets = append(req.RawTargets, arg)
 		}
 	}
-	if req.Path == "-" {
-		req.Path, req.Stdin = "", true
+	if len(req.RawTargets) == 1 && req.RawTargets[0] == "-" {
+		req.RawTargets = nil
+		req.Stdin = true
+	} else {
+		for _, t := range req.RawTargets {
+			if t == "-" {
+				return req, fmt.Errorf("usage: see - reads standard input instead of file targets")
+			}
+		}
+	}
+	if len(req.RawTargets) == 1 && req.Path == "" {
+		req.Path = req.RawTargets[0]
 	}
 	switch {
 	case (req.Line > 0) != (req.Project != ""):
 		return req, fmt.Errorf("usage: %s", projectUsage)
-	case req.Diff[0] != "" && (req.Path != "" || req.Stdin):
+	case req.Project != "" && (len(req.RawTargets) > 0 || req.Diff[0] != "" || req.Merge[0] != "" || req.Stdin || req.AddFolder):
+		return req, fmt.Errorf("usage: %s", projectUsage)
+	case req.Diff[0] != "" && (len(req.RawTargets) > 0 || req.Stdin || req.Merge[0] != "" || req.AddFolder):
 		return req, fmt.Errorf("usage: see --diff <file-or-dir> <file-or-dir>")
-	case req.Stdin && req.Path != "":
-		return req, fmt.Errorf("usage: see - reads the standard input instead of a file")
+	case req.Merge[0] != "" && (len(req.RawTargets) > 0 || req.Stdin || req.AddFolder):
+		return req, fmt.Errorf("usage: see --merge <ours> <theirs> <base> <result>")
+	case req.Stdin && (len(req.RawTargets) > 0 || req.AddFolder):
+		return req, fmt.Errorf("usage: see - reads standard input instead of file targets")
 	}
 	return req, nil
 }
 
-// Run opens what the arguments name, or explains how to. It starts the
-// app and returns; see the usage errors when the arguments name nothing
-// See can open.
+// Run parses, validates upfront, streams stdin when requested, reuses a running
+// See instance via user-private IPC (supporting --wait), or launches a new process.
 func Run(args []string, stderr io.Writer) error {
-	return run(args, stderr, startApp)
+	return runWithIO(args, os.Stdin, stderr)
 }
 
-func startApp(argv ...string) error {
-	exe, err := os.Executable()
+func validateProjectGoto(req Request) error {
+	root, err := os.Stat(req.Project)
 	if err != nil {
 		return err
 	}
-	exe, err = filepath.EvalSymlinks(exe)
+	if !root.IsDir() {
+		return fmt.Errorf("cannot open project %s: expected a folder", req.Project)
+	}
+	file, err := os.Stat(req.Path)
 	if err != nil {
 		return err
 	}
-	cmd := proc.Command(exe, argv...)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("cannot start See: %w", err)
+	if !file.Mode().IsRegular() {
+		return fmt.Errorf("cannot go to %s: expected a regular file", req.Path)
 	}
-	return cmd.Process.Release()
+	return nil
 }
 
 func run(args []string, stderr io.Writer, start func(...string) error) error {
@@ -193,60 +272,345 @@ func run(args []string, stderr io.Writer, start func(...string) error) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case req.Project != "":
-		root, err := os.Stat(req.Project)
-		if err != nil {
+	if req.Project != "" {
+		if err := validateProjectGoto(req); err != nil {
 			return err
-		}
-		if !root.IsDir() {
-			return fmt.Errorf("cannot open project %s: expected a folder", req.Project)
-		}
-		file, err := os.Stat(req.Path)
-		if err != nil {
-			return err
-		}
-		if !file.Mode().IsRegular() {
-			return fmt.Errorf("cannot go to %s: expected a regular file", req.Path)
 		}
 		return start(append([]string{openGotoArg}, args...)...)
+	}
+	return runWithIO(args, os.Stdin, stderr)
+}
+
+func runWithIO(args []string, stdin io.Reader, stderr io.Writer) error {
+	req, err := parse(args)
+	if err == errHelp {
+		_, err := fmt.Fprintln(stderr, usage)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+
+	wd, _ := os.Getwd()
+
+	// Upfront validation MUST happen before IPC contact or process spawn (`REQ-CLI-010`, `REQ-CLI-020`).
+	switch {
+	case req.Project != "":
+		if err := validateProjectGoto(req); err != nil {
+			return err
+		}
 	case req.Diff[0] != "":
-		// Each side must exist as a file or a folder, so a typo fails
-		// here rather than in a window that opens anyway.
 		for i, p := range req.Diff {
 			if req.Diff[i], err = Openable(p); err != nil {
 				return err
 			}
 		}
+	case req.Merge[0] != "":
+		for i := 0; i < 3; i++ {
+			spec, err := ParseTarget(req.Merge[i], wd)
+			if err != nil || spec.Create || spec.IsDir {
+				return fmt.Errorf("cannot open merge input %s: expected existing regular file", req.Merge[i])
+			}
+			req.Merge[i] = spec.Path
+		}
+		resSpec, err := ParseTarget(req.Merge[3], wd)
+		if err != nil || resSpec.IsDir {
+			return fmt.Errorf("cannot open merge output %s: invalid result path", req.Merge[3])
+		}
+		req.Merge[3] = resSpec.Path
+	case !req.Stdin:
+		targets, err := ResolveTargets(req.RawTargets, wd)
+		if err != nil {
+			return err
+		}
+		if req.AddFolder {
+			for _, t := range targets {
+				if !t.IsDir {
+					return fmt.Errorf("cannot add %s: --add expects a folder", t.Path)
+				}
+			}
+		}
+		req.Targets = targets
+		if len(targets) > 0 {
+			req.Path = targets[0].Path
+		}
+	}
+
+	// Stream stdin via unique per-invocation isolated bounded file (`REQ-CLI-050`).
+	var stream *ipc.StdinStream
+	var pumpDone chan ipc.StdinPumpResult
+	if req.Stdin {
+		stream, err = ipc.CreateStdinStream("", ipc.DefaultMaxStdinBytes)
+		if err != nil {
+			return err
+		}
+		req.Path = stream.Path
+		pumpDone = make(chan ipc.StdinPumpResult, 1)
+		safego.Go("cli/stdin-pump", func() {
+			pumpDone <- stream.Pump(context.Background(), stdin)
+		})
+		_ = ipc.WaitUntilStdinReadyOrClosed(context.Background(), stream.Path, 150*time.Millisecond)
+	}
+
+	payload := req.toIPCPayload(wd)
+	endpoint, _ := ipc.EffectiveEndpoint()
+
+	var lk *ipc.Lock
+	unlock := func() {
+		if lk != nil {
+			lk.Unlock()
+			lk = nil
+		}
+	}
+	defer unlock()
+
+	// Try connecting to running instance first unless --new-instance (`REQ-CLI-030`, `REQ-CLI-040`).
+	// Scope the startup lock strictly to the dial-and-spawn handshake; never hold it across Wait().
+	if !req.NewInstance && endpoint != "" {
+		lockPath := ipc.DefaultLockPath(endpoint)
+		lockCtx, cancelLock := context.WithTimeout(context.Background(), 3*time.Second)
+		lk, _ = ipc.AcquireStartupLock(lockCtx, lockPath)
+		cancelLock()
+
+		dialCtx, cancelDial := context.WithTimeout(context.Background(), 2*time.Second)
+		sess, openErr := ipc.Open(dialCtx, endpoint, payload)
+		cancelDial()
+		if openErr == nil {
+			unlock()
+			return finishWaitSession(sess, stream, pumpDone)
+		}
+		if errors.Is(openErr, ipc.ErrVersionMismatch) || errors.Is(openErr, ipc.ErrUnauthorized) || (req.Wait && errors.Is(openErr, ipc.ErrHostDisconnected)) {
+			unlock()
+			return openErr
+		}
+	}
+
+	// Cold start: determine target IPC endpoint (isolated for -n / --new-instance).
+	targetEndpoint := endpoint
+	var env []string
+	if req.NewInstance {
+		if iso, isoErr := ipc.IsolatedEndpoint(); isoErr == nil && iso != "" {
+			targetEndpoint = iso
+			env = withEnv(os.Environ(), ipc.EnvEndpoint, targetEndpoint)
+		} else {
+			targetEndpoint = ""
+		}
+	} else if targetEndpoint != "" {
+		env = withEnv(os.Environ(), ipc.EnvEndpoint, targetEndpoint)
+	}
+
+	// Unified cold-start --wait over IPC: spawn GUI in wait-bootstrap mode and connect
+	// over IPC so closing the awaited tab/window exits with code 0 without full app quit.
+	if req.Wait && targetEndpoint != "" {
+		bootPayload := ipc.OpenPayload{
+			NewInstance: req.NewInstance,
+			Wait:        true,
+		}
+		b, _ := json.Marshal(bootPayload)
+		child, startErr := spawnProcess([]string{OpenPayloadArg, string(b)}, env)
+		if startErr != nil {
+			unlock()
+			if stream != nil {
+				_ = ipc.CleanupStdinStream(stream.Path)
+			}
+			return fmt.Errorf("cannot start See: %w", startErr)
+		}
+
+		procDone := make(chan error, 1)
+		safego.Go("cli/cold-wait-proc", func() {
+			procDone <- child.Wait()
+		})
+
+		sess, openErr := dialColdStartIPC(targetEndpoint, payload, procDone, 15*time.Second)
+		unlock()
+		if openErr != nil {
+			if stream != nil {
+				_ = ipc.SignalStdinCancel(stream.Path)
+				_ = ipc.CleanupStdinStream(stream.Path)
+			}
+			return openErr
+		}
+		return finishWaitSession(sess, stream, pumpDone)
+	}
+
+	// Cold start without --wait (or fallback when no IPC endpoint is available).
+	argv := launchArgs(req, payload)
+	child, startErr := spawnProcess(argv, env)
+	unlock()
+	if startErr != nil {
+		if stream != nil {
+			_ = ipc.CleanupStdinStream(stream.Path)
+		}
+		return fmt.Errorf("cannot start See: %w", startErr)
+	}
+	if !req.Wait && pumpDone == nil {
+		return child.Release()
+	}
+
+	if pumpDone != nil && !req.Wait {
+		res := <-pumpDone
+		_ = child.Release()
+		return res.Err
+	}
+
+	waitErr := child.Wait()
+	if pumpDone != nil {
+		select {
+		case res := <-pumpDone:
+			if waitErr == nil {
+				waitErr = res.Err
+			}
+		default:
+			if stream != nil {
+				_ = ipc.SignalStdinCancel(stream.Path)
+			}
+		}
+	}
+	return waitErr
+}
+
+type spawnedProcess interface {
+	Wait() error
+	Release() error
+}
+
+type execSpawnedProcess struct {
+	cmd *exec.Cmd
+}
+
+func (p *execSpawnedProcess) Wait() error {
+	return p.cmd.Wait()
+}
+
+func (p *execSpawnedProcess) Release() error {
+	return p.cmd.Process.Release()
+}
+
+var spawnProcess = defaultSpawnProcess
+
+func defaultSpawnProcess(argv []string, env []string) (spawnedProcess, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return nil, err
+	}
+	cmd := proc.Command(exe, argv...)
+	if len(env) > 0 {
+		cmd.Env = env
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &execSpawnedProcess{cmd: cmd}, nil
+}
+
+func withEnv(base []string, key, val string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(base)+1)
+	replaced := false
+	for _, entry := range base {
+		if strings.HasPrefix(entry, prefix) {
+			if !replaced {
+				out = append(out, prefix+val)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !replaced {
+		out = append(out, prefix+val)
+	}
+	return out
+}
+
+func dialColdStartIPC(endpoint string, payload ipc.OpenPayload, procDone <-chan error, timeout time.Duration) (*ipc.WaitSession, error) {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		dialCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		sess, err := ipc.Open(dialCtx, endpoint, payload)
+		cancel()
+		if err == nil {
+			return sess, nil
+		}
+		if errors.Is(err, ipc.ErrVersionMismatch) || errors.Is(err, ipc.ErrUnauthorized) {
+			return nil, err
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return nil, fmt.Errorf("timed out connecting to See IPC host: %w", lastErr)
+			}
+			return nil, fmt.Errorf("timed out connecting to See IPC host")
+		}
+		select {
+		case perr := <-procDone:
+			if perr != nil {
+				return nil, perr
+			}
+			return nil, ipc.ErrHostDisconnected
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func finishWaitSession(sess *ipc.WaitSession, stream *ipc.StdinStream, pumpDone <-chan ipc.StdinPumpResult) error {
+	var code int
+	var waitErr error
+	if sess != nil {
+		code, waitErr = sess.Wait(context.Background())
+	}
+	if pumpDone != nil {
+		if sess != nil && stream != nil {
+			select {
+			case <-pumpDone:
+			default:
+				_ = ipc.SignalStdinCancel(stream.Path)
+			}
+		} else {
+			<-pumpDone
+		}
+	}
+	if waitErr != nil {
+		return waitErr
+	}
+	if code != 0 {
+		return fmt.Errorf("wait exited with status %d", code)
+	}
+	return nil
+}
+
+func launchArgs(req Request, payload ipc.OpenPayload) []string {
+	if req.Project != "" && !req.Wait && !req.NewInstance {
+		argv := []string{openGotoArg, "--project", req.Project, "--goto", fmt.Sprintf("%s:%d:%d", req.Path, req.Line, req.Column)}
+		if req.NewWindow {
+			argv = append(argv, "--new-window")
+		}
+		return argv
+	}
+	if req.Diff[0] != "" && !req.Wait && !req.NewInstance {
 		argv := []string{OpenDiffArg}
 		if req.NewWindow {
 			argv = append(argv, "--new-window")
 		}
-		return start(append(argv, req.Diff[0], req.Diff[1])...)
-	case req.Stdin:
-		path, err := StdinPath()
-		if err != nil {
-			return err
-		}
-		if err := writeStdin(path, os.Stdin); err != nil {
-			return err
-		}
-		return start(handoffArgs(req, OpenStdinArg, path)...)
-	default:
-		path := req.Path
-		if path == "" {
-			path = "."
-		}
-		abs, err := Openable(path)
-		if err != nil {
-			return err
-		}
-		return start(handoffArgs(req, OpenArg, abs)...)
+		return append(argv, req.Diff[0], req.Diff[1])
 	}
+	if req.Stdin && !req.Wait && !req.NewInstance {
+		return handoffArgs(req, OpenStdinArg, req.Path)
+	}
+	if len(req.Targets) == 1 && !req.Targets[0].HasLocation && !req.Targets[0].Create && !req.AddFolder && !req.Wait && !req.NewInstance && req.Merge[0] == "" {
+		return handoffArgs(req, OpenArg, req.Targets[0].Path)
+	}
+	b, _ := json.Marshal(payload)
+	return []string{OpenPayloadArg, string(b)}
 }
 
 // handoffArgs is the argument list the app process is started with for
-// what the invocation asked, its flags between the marker and the path.
+// simple single-path handoffs.
 func handoffArgs(req Request, marker, path string) []string {
 	argv := []string{marker}
 	if req.NewWindow {
@@ -255,8 +619,7 @@ func handoffArgs(req Request, marker, path string) []string {
 	return append(argv, path)
 }
 
-// writeStdin puts what the pipe holds at path, atomically; the app
-// process reads and removes it.
+// writeStdin puts what the pipe holds at path, atomically; kept for helper tests.
 func writeStdin(path string, r io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("cannot read stdin: %w", err)
@@ -303,74 +666,52 @@ func Invocation(arg0 string, args []string) ([]string, bool) {
 		switch args[0] {
 		case RunArg:
 			return args[1:], true
-		case OpenArg, OpenDiffArg, OpenStdinArg, openGotoArg:
+		case OpenArg, OpenDiffArg, OpenStdinArg, OpenMergeArg, OpenPayloadArg, openGotoArg:
 			return nil, false
 		}
 	}
 	command := filepath.Base(arg0) == "see"
 	if command && runtime.GOOS == "linux" && len(args) == 0 && filepath.IsAbs(arg0) {
-		// Linux desktop entries invoke the absolute executable; the installed
-		// shell command is a symlink. This distinguishes GUI launch without
-		// changing generated desktop entries or shell command behavior.
 		info, err := os.Lstat(arg0)
 		command = err == nil && info.Mode()&os.ModeSymlink != 0
 	}
 	return args, command
 }
 
-// OpenPath is the path an app process is asked to open by its arguments:
-// after OpenArg, as `see` starts it, or alone, as a file manager or a
-// shell does. A relative path is taken from wd, the current directory
-// when wd is "".
+// OpenPath is the primary path an app process is asked to open by its arguments.
 func OpenPath(args []string, wd string) (string, bool) {
-	var path string
-	switch {
-	case len(args) > 1 && args[0] == OpenArg:
-		path = pathArg(args[1:])
-	case len(args) > 1 && args[0] == OpenStdinArg:
-		path = pathArg(args[1:])
-	case len(args) > 2 && args[0] == OpenDiffArg:
-		path = args[1]
-	case len(args) > 0 && !strings.HasPrefix(args[0], "-"):
-		path = args[0]
-	default:
+	req, ok := OpenRequest(args, wd)
+	if !ok {
 		return "", false
 	}
-	return resolve(path, wd)
-}
-
-// pathArg is the path among the arguments of an OpenArg or OpenStdinArg
-// handoff: the one that is not one of their flags.
-func pathArg(args []string) string {
-	for _, a := range args {
-		if a != "--new-window" && !strings.HasPrefix(a, "--") {
-			return a
-		}
+	if req.Path != "" {
+		return req.Path, true
 	}
-	return ""
+	if req.Diff[0] != "" {
+		return req.Diff[0], true
+	}
+	if len(req.Targets) > 0 {
+		return req.Targets[0].Path, true
+	}
+	return "", false
 }
 
-// resolve makes path absolute against wd, the working directory the
-// launch happened in; "" keeps the process's own.
 func resolve(path, wd string) (string, bool) {
 	if path == "" {
 		return "", false
 	}
-	if wd != "" && !filepath.IsAbs(path) {
-		path = filepath.Join(wd, path)
-	}
-	abs, err := filepath.Abs(path)
+	abs, err := resolvePath(path, wd)
 	if err != nil {
 		return "", false
 	}
 	return abs, true
 }
 
-// OpenRequest decodes the arguments handed to the app process on startup
-// or by a second instance. Project uses the same disk spelling as a workspace.
+// OpenRequest reads what the app process is asked to do by the handoff arguments
+// it was started with (including serialized payloads, --project/--goto, multi-targets, merge, diff, or bare paths).
+// Project uses the same disk spelling as a workspace.
 func OpenRequest(args []string, wd string) (Request, bool) {
 	var req Request
-	var rest []string
 	switch {
 	case len(args) > 1 && args[0] == openGotoArg:
 		req, err := parse(args[1:])
@@ -379,10 +720,15 @@ func OpenRequest(args []string, wd string) (Request, bool) {
 		}
 		req.Project = workspace.DiskSpelling(workspace.ProjectDirectory(req.Project))
 		return req, true
+	case len(args) > 1 && args[0] == OpenPayloadArg:
+		var p ipc.OpenPayload
+		if err := json.Unmarshal([]byte(args[1]), &p); err != nil {
+			return req, false
+		}
+		return FromIPCPayload(p, wd), true
 	case len(args) > 1 && args[0] == OpenDiffArg:
-		rest = args[1:]
 		var diff []string
-		for _, arg := range rest {
+		for _, arg := range args[1:] {
 			switch {
 			case arg == "--new-window":
 				req.NewWindow = true
@@ -400,13 +746,36 @@ func OpenRequest(args []string, wd string) (Request, bool) {
 			}
 			req.Diff[i] = p
 		}
-	case len(args) > 1 && (args[0] == OpenArg || args[0] == OpenStdinArg):
-		stdin := args[0] == OpenStdinArg
-		rest = args[1:]
-		for _, arg := range rest {
+	case len(args) > 1 && args[0] == OpenMergeArg:
+		var merge []string
+		for _, arg := range args[1:] {
 			switch {
 			case arg == "--new-window":
 				req.NewWindow = true
+			case !strings.HasPrefix(arg, "-"):
+				merge = append(merge, arg)
+			}
+		}
+		if len(merge) != 4 {
+			return req, false
+		}
+		for i := range merge {
+			p, ok := resolve(merge[i], wd)
+			if !ok {
+				return req, false
+			}
+			req.Merge[i] = p
+		}
+	case len(args) > 1 && (args[0] == OpenArg || args[0] == OpenStdinArg):
+		stdin := args[0] == OpenStdinArg
+		for _, arg := range args[1:] {
+			switch {
+			case arg == "--new-window":
+				req.NewWindow = true
+			case arg == "--add" || arg == "-a":
+				req.AddFolder = true
+			case arg == "--wait" || arg == "-w":
+				req.Wait = true
 			case !strings.HasPrefix(arg, "-"):
 				req.Path = arg
 			}
@@ -417,15 +786,90 @@ func OpenRequest(args []string, wd string) (Request, bool) {
 		}
 		req.Path, req.Stdin = path, stdin
 	default:
-		return req, false
+		var positional []string
+		for _, arg := range args {
+			switch {
+			case arg == "--new-window":
+				req.NewWindow = true
+			case !strings.HasPrefix(arg, "-"):
+				positional = append(positional, arg)
+			}
+		}
+		if len(positional) != 1 {
+			return req, false
+		}
+		path, ok := resolve(positional[0], wd)
+		if !ok {
+			return req, false
+		}
+		req.Path = path
 	}
 	return req, true
+}
+
+// FromIPCPayload converts an IPC payload back into a CLI Request in the host process.
+func FromIPCPayload(p ipc.OpenPayload, wd string) Request {
+	if wd == "" {
+		wd = p.WorkingDir
+	}
+	req := Request{
+		Diff:        p.Diff,
+		Merge:       p.Merge,
+		Project:     p.Project,
+		Line:        p.Line,
+		Column:      p.Column,
+		AddFolder:   p.AddFolder,
+		NewWindow:   p.NewWindow,
+		NewInstance: p.NewInstance,
+		Wait:        p.Wait,
+		Stdin:       p.StdinFile != "" || p.StdinStreaming,
+	}
+	if req.Project != "" {
+		req.Project = workspace.DiskSpelling(workspace.ProjectDirectory(req.Project))
+	}
+	if p.StdinFile != "" {
+		if abs, ok := resolve(p.StdinFile, wd); ok {
+			req.Path = abs
+		} else {
+			req.Path = p.StdinFile
+		}
+	}
+	if req.Project != "" {
+		if len(p.Targets) > 0 {
+			if abs, ok := resolve(p.Targets[0].Path, wd); ok {
+				req.Path = abs
+			} else {
+				req.Path = p.Targets[0].Path
+			}
+		}
+		return req
+	}
+	for _, t := range p.Targets {
+		abs, ok := resolve(t.Path, wd)
+		if !ok {
+			abs = t.Path
+		}
+		req.Targets = append(req.Targets, TargetSpec{
+			Path:        abs,
+			Line:        t.Line,
+			Col:         t.Col,
+			HasLocation: t.HasLocation,
+			Create:      t.Create,
+		})
+	}
+	if len(req.Targets) > 0 && req.Path == "" {
+		req.Path = req.Targets[0].Path
+	}
+	return req
 }
 
 // Split is the folder to open for path, and the file in it to show, ""
 // when path is a folder itself or is not there.
 func Split(path string) (dir, file string) {
 	if fi, err := os.Stat(path); err == nil && !fi.IsDir() {
+		return filepath.Dir(path), path
+	}
+	if _, err := os.Stat(path); err != nil {
 		return filepath.Dir(path), path
 	}
 	return workspace.ProjectDirectory(path), ""

@@ -6,13 +6,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"see/internal/syntaxhl"
 	"see/locales"
 )
 
@@ -20,15 +20,16 @@ import (
 // character minimapCol DIPs wide, as Xcode's does, from a bitmap of the
 // lines around the view that a goroutine renders.
 const (
-	minimapWidth     = 116
-	minimapPadX      = 10
-	minimapRow       = 3
-	minimapInk       = 2
-	minimapCol       = 1
-	minimapDensity   = 2
-	minimapMaxLines  = 1200
-	minimapMaxMarks  = 20000
-	minimapMinEditor = 480
+	minimapWidth       = 116
+	minimapPadX        = 10
+	minimapRow         = 3
+	minimapInk         = 2
+	minimapCol         = 1
+	minimapDensity     = 2
+	minimapMaxLines    = 1200
+	minimapMaxMarks    = 20000
+	minimapMinEditor   = 480
+	minimapMaxTokenize = 10000
 )
 
 type minimapFind struct {
@@ -307,14 +308,14 @@ func (a *App) renderMinimap(m *minimap, d *doc, first, last int, repaint func())
 		lang = d.buf.Language()
 	}
 	m.busy = true
-	go func() {
+	a.safeGo("app/minimap/renderMinimap", func() {
 		img := drawMinimap(snap, lang, &t, from, to)
 		a.post.Post(func() {
 			m.busy = false
 			m.bmp, m.from, m.to, m.version, m.language, m.themeGen = ui.NewBitmap(img), from, to, snap.Version(), lang, gen
 			repaint()
 		})
-	}()
+	})
 }
 
 // drawMinimap draws lines from to to of text as blocks of their tokens'
@@ -322,14 +323,9 @@ func (a *App) renderMinimap(m *minimap, d *doc, first, last int, repaint func())
 func drawMinimap(text editor.Snapshot, lang *editor.Language, t *editor.Theme, from, to int) *image.RGBA {
 	const cols = (minimapWidth - minimapPadX - 4) / minimapCol
 	img := image.NewRGBA(image.Rect(0, 0, minimapWidth*minimapDensity, max(1, to-from)*minimapRow*minimapDensity))
-	var hl editor.Highlighter
-	switch {
-	case lang == nil:
-	case lang.Tokenizer != nil:
-		hl = editor.NewTokenHighlighter(lang.Tokenizer, text)
-	}
-	if hl != nil && !hl.Highlight(to-1, 2*time.Second) {
-		hl = nil
+	var tokenizer editor.Tokenizer
+	if lang != nil {
+		tokenizer = lang.Tokenizer
 	}
 	tab := 4
 	if lang != nil && lang.TabSize > 0 {
@@ -337,11 +333,36 @@ func drawMinimap(text editor.Snapshot, lang *editor.Language, t *editor.Theme, f
 	}
 	plain := t.Text
 	var toks []editor.Token
+	var state uint64
+	var restarts []int
+	var restartIdx int
+	if tokenizer != nil && from < to {
+		start := 0
+		if int64(text.Len()) > syntaxhl.DefaultExactLimit && from > syntaxhl.DefaultLookbackLines {
+			start = max(0, from-syntaxhl.DefaultLookbackLines)
+		}
+		restarts = text.Restarts()
+		restartIdx, _ = slices.BinarySearch(restarts, start)
+		for i := start; i < from; i++ {
+			if restartIdx < len(restarts) && i == restarts[restartIdx] {
+				state = 0
+				restartIdx++
+			}
+			line := text.Line(i)
+			if len(line) <= minimapMaxTokenize {
+				toks, state = tokenizer.Tokenize(line, state, toks[:0])
+			}
+		}
+	}
 	for i := from; i < to; i++ {
+		if restartIdx < len(restarts) && i == restarts[restartIdx] {
+			state = 0
+			restartIdx++
+		}
 		line := text.Line(i)
 		toks = toks[:0]
-		if hl != nil {
-			toks, _ = hl.Tokens(i, line, toks)
+		if tokenizer != nil && len(line) <= minimapMaxTokenize {
+			toks, state = tokenizer.Tokenize(line, state, toks)
 		}
 		y := (i - from) * minimapRow * minimapDensity
 		col, tok := 0, 0
@@ -386,14 +407,14 @@ func (a *App) findMinimapMatches(m *minimap, d *doc, repaint func()) {
 		return
 	}
 	m.matchBusy = true
-	go func() {
+	a.safeGo("app/minimap/findMinimapMatches", func() {
 		lines := minimapMatches(snap, key)
 		a.post.Post(func() {
 			m.matchBusy = false
 			m.matchKey, m.matchVer, m.matches = key, snap.Version(), lines
 			repaint()
 		})
-	}()
+	})
 }
 
 // minimapMatches returns the lines that the find bar's query matches in,

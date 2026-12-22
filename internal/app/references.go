@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"see/internal/lsp"
 	"see/internal/nav"
+	"see/internal/staticnav"
 	"see/internal/workspace"
 	"see/locales"
 	"slices"
@@ -207,7 +208,7 @@ func (a *App) pinReferences(ch *defChoices) {
 	})
 	a.term.focus = nil
 	a.term.setLayout(true, a.term.maximized, panelReferences)
-	a.choices = nil
+	a.setChoices(nil)
 }
 
 // pinReferencesCommand runs Pin References: the references list the
@@ -224,20 +225,34 @@ func (a *App) pinReferencesCommand() {
 // findUsagesPinned asks for references at the caret, as Find References
 // does, but puts the results in the panel instead of a peek.
 func (a *App) findUsagesPinned() {
-	g := a.focus
-	if g == nil {
+	g, d, path, buf, pos, ok := a.activeNavContext()
+	if !ok || g == nil || buf == nil {
 		return
 	}
-	d := a.docs[g.active]
-	st := g.eds[g.active]
-	if d == nil || d.buf == nil || st == nil {
+	rl := &a.references
+	defer rl.refreshView()
+	snap := buf.Snapshot()
+	from := nav.Entry{Path: path, Line: pos.Line, ByteColumn: pos.Col}
+	line := snap.Line(pos.Line)
+	rl.fromG, rl.fromD, rl.pending = g, d, false
+	rl.symbol = symbolAt(line, pos.Col)
+	version := snap.Version()
+	if d == nil {
+		if staticnav.SupportsLanguage(path) {
+			a.term.focus = nil
+			a.term.setLayout(true, a.term.maximized, panelReferences)
+			a.staticFallbackPinnedReferences(g, from, path, snap, pos, version)
+		}
 		return
 	}
 	m := a.serverFor(d.path)
-	rl := &a.references
-	defer rl.refreshView()
-	rl.fromG, rl.fromD, rl.pending = g, d, false
 	if m == nil {
+		if staticnav.SupportsLanguage(d.path) {
+			a.term.focus = nil
+			a.term.setLayout(true, a.term.maximized, panelReferences)
+			a.staticFallbackPinnedReferences(g, from, d.path, snap, pos, version)
+			return
+		}
 		rl.noServer = true
 		a.term.focus = nil
 		a.term.setLayout(true, a.term.maximized, panelReferences)
@@ -245,20 +260,19 @@ func (a *App) findUsagesPinned() {
 	}
 	rl.noServer = false
 	if !a.workspaceTrusted() {
-		rl.pending = true
-		a.trustAsk = true
-		a.afterTrust = func() { a.findUsagesPinned() }
 		a.term.focus = nil
 		a.term.setLayout(true, a.term.maximized, panelReferences)
+		if staticnav.SupportsLanguage(d.path) {
+			a.requestTrust(func() { a.findUsagesPinned() })
+			a.staticFallbackPinnedReferences(g, from, d.path, snap, pos, version)
+			return
+		}
+		rl.pending = true
+		a.requestTrust(func() { a.findUsagesPinned() })
 		return
 	}
 	a.term.setLayout(a.term.open, false, a.term.view)
 	a.cancelNav()
-	snap := d.buf.Snapshot()
-	pos := st.CursorPos()
-	from := nav.Entry{Path: d.path, Line: pos.Line, ByteColumn: pos.Col}
-	line := snap.Line(pos.Line)
-	rl.symbol = symbolAt(line, pos.Col)
 	rl.loading, rl.err = true, nil
 	a.term.focus = nil
 	a.term.setLayout(true, a.term.maximized, panelReferences)
@@ -267,8 +281,7 @@ func (a *App) findUsagesPinned() {
 	a.finding = true
 	a.findingLabel = "Finding references…"
 	seq, gen := a.navSeq, a.gen
-	version := snap.Version()
-	go func() {
+	a.safeGo("app/references/findUsagesPinned", func() {
 		defer cancel()
 		c, err := m.Get(ctx)
 		var locations []lsp.Location
@@ -294,9 +307,14 @@ func (a *App) findUsagesPinned() {
 				return
 			}
 			a.finding = false
+			a.findingLabel = ""
 			a.navCancel = nil
 			rl.loading = false
 			if d.buf.Version() != version {
+				return
+			}
+			if (err != nil || len(targets) == 0) && !errors.Is(err, context.Canceled) && staticnav.SupportsLanguage(d.path) {
+				a.staticFallbackPinnedReferences(g, from, d.path, snap, pos, version)
 				return
 			}
 			if err != nil {
@@ -319,7 +337,7 @@ func (a *App) findUsagesPinned() {
 			a.loadRelatedPreviews(ch)
 			a.selectRelated(ch, ch.selected)
 		})
-	}()
+	})
 }
 
 // symbolAt is the identifier at col of line, for labelling a pinned list.
@@ -550,6 +568,7 @@ func (a *App) referencesView() {
 		})
 		ui.Dynamic(func() {
 			rl.revision.Get()
+			a.trustSignal().Get()
 			run := rl.activeRun()
 			switch {
 			case rl.err != nil:
@@ -569,8 +588,8 @@ func (a *App) referencesView() {
 					ui.Row().Style(s.Gap(8)).Children(func() {
 						ui.Button(a.trustButtonLabel()).Label(a.trustButtonLabel()).OnClick(a.trust)
 						ui.Button(locales.NotNow()).Label(locales.NotNow()).OnClick(func() {
-							a.trustAsk, a.afterTrust, rl.pending = false, nil, false
-							a.trustDismissed = true
+							rl.pending = false
+							a.dismissTrust()
 						})
 					})
 				})

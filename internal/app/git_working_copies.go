@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -11,6 +12,225 @@ import (
 	"see/internal/workspace"
 	"see/locales"
 )
+
+// gitDirIdentity holds a canonical directory key and an os.FileInfo
+// snapshot resolved off the UI thread so render paths can compare
+// directories in memory without issuing os.Stat syscalls.
+type gitDirIdentity struct {
+	key  string
+	info os.FileInfo
+}
+
+type gitDirIndex struct {
+	rootIdentity          gitDirIdentity
+	rootIdentityRaw       string
+	identities            map[string]gitDirIdentity
+	workingCopiesByKey    map[string]*gitWorkingCopy
+	workingCopyRootsCache []string
+	workingCopyRootsValid bool
+	workingCopyRootsKey   workingCopyRootsCacheKey
+}
+
+type workingCopyRootsCacheKey struct {
+	selectionEnabled   bool
+	repositoriesLoaded bool
+	repositoriesLen    int
+	repositoriesFirst  string
+	repositoriesLast   string
+	root               string
+	worktreesLen       int
+	worktreesFirst     string
+	worktreesLast      string
+	revealedLen        int
+	worktreesSeq       uint64
+}
+
+func resolveGitDirIdentity(path string) gitDirIdentity {
+	if path == "" {
+		return gitDirIdentity{}
+	}
+	clean := filepath.Clean(path)
+	key := clean
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		key = resolved
+	}
+	key = workspace.DiskSpelling(key)
+	info, _ := gitStat(key)
+	if info == nil && key != clean {
+		info, _ = gitStat(clean)
+	}
+	return gitDirIdentity{key: key, info: info}
+}
+
+func resolveGitDirIdentities(paths []string) map[string]gitDirIdentity {
+	ids := make(map[string]gitDirIdentity, len(paths))
+	for _, p := range paths {
+		ids[p] = resolveGitDirIdentity(p)
+	}
+	return ids
+}
+
+func sameGitDirIdentity(a, b gitDirIdentity) bool {
+	if a.key == "" || b.key == "" {
+		return false
+	}
+	if a.key == b.key {
+		return true
+	}
+	return a.info != nil && b.info != nil && os.SameFile(a.info, b.info)
+}
+
+func (a *App) noteGitDirIdentities(ids map[string]gitDirIdentity) {
+	for path, id := range ids {
+		a.noteGitDirIdentity(path, id)
+	}
+}
+
+func (a *App) noteGitDirIdentity(rawPath string, id gitDirIdentity) {
+	if rawPath == "" {
+		return
+	}
+	clean := filepath.Clean(rawPath)
+	if id.key == "" {
+		id.key = clean
+	}
+	if a.git.dirIndex.identities == nil {
+		a.git.dirIndex.identities = map[string]gitDirIdentity{}
+	}
+	a.git.dirIndex.identities[rawPath] = id
+	if clean != rawPath {
+		a.git.dirIndex.identities[clean] = id
+	}
+	if id.key != "" {
+		a.git.dirIndex.identities[id.key] = id
+	}
+}
+
+func (a *App) setGitRoot(root string, id gitDirIdentity) {
+	changed := a.git.root != root
+	a.git.root = root
+	a.git.dirIndex.rootIdentityRaw = root
+	if root == "" {
+		a.git.dirIndex.rootIdentity = gitDirIdentity{}
+	} else {
+		if id.key == "" {
+			id = a.gitDirIdentityFor(root)
+		} else {
+			a.noteGitDirIdentity(root, id)
+		}
+		a.git.dirIndex.rootIdentity = id
+	}
+	if changed {
+		a.invalidateWorkingCopyRoots()
+	}
+}
+
+func (a *App) gitRootIdentity() gitDirIdentity {
+	if a.git.root == "" {
+		return gitDirIdentity{}
+	}
+	if a.git.dirIndex.rootIdentityRaw == a.git.root && a.git.dirIndex.rootIdentity.key != "" {
+		return a.git.dirIndex.rootIdentity
+	}
+	return a.gitDirIdentityFor(a.git.root)
+}
+
+func (a *App) lookupGitDirIdentity(path string) (gitDirIdentity, bool) {
+	if path == "" {
+		return gitDirIdentity{}, false
+	}
+	if id, ok := a.git.dirIndex.identities[path]; ok && id.key != "" {
+		return id, true
+	}
+	clean := filepath.Clean(path)
+	if clean != path {
+		if id, ok := a.git.dirIndex.identities[clean]; ok && id.key != "" {
+			return id, true
+		}
+	}
+	return gitDirIdentity{key: clean}, false
+}
+
+func (a *App) gitDirIdentityFor(path string) gitDirIdentity {
+	id, _ := a.lookupGitDirIdentity(path)
+	return id
+}
+
+// resolveAndNoteGitDirIdentity resolves an unseen directory alias (e.g. macOS
+// /var/folders/... when git reported /private/var/folders/...) once and caches
+// it so subsequent lookups and UI rebuilds stay O(1) with zero stat calls.
+// When the identity index is empty (e.g. direct state mutation in tests), it
+// falls back to filepath.Clean with zero syscalls.
+func (a *App) resolveAndNoteGitDirIdentity(path string) gitDirIdentity {
+	id, ok := a.lookupGitDirIdentity(path)
+	if ok || path == "" || len(a.git.dirIndex.identities) == 0 {
+		return id
+	}
+	id = resolveGitDirIdentity(path)
+	a.noteGitDirIdentity(path, id)
+	return id
+}
+
+func (a *App) clearGitWorkingCopies() {
+	a.git.workingCopies = nil
+	a.git.dirIndex.workingCopiesByKey = nil
+	a.git.dirIndex.workingCopyRootsCache = nil
+	a.git.dirIndex.workingCopyRootsValid = false
+}
+
+func (a *App) gitWorktreeIdentity(index int, path string) gitDirIdentity {
+	if index >= 0 && index < len(a.git.worktrees.identities) && a.git.worktrees.identities[index].key != "" {
+		if index < len(a.git.worktrees.list) && a.git.worktrees.list[index].Path == path {
+			return a.git.worktrees.identities[index]
+		}
+	}
+	return a.gitDirIdentityFor(path)
+}
+
+func (a *App) sameGitDir(p, q string) bool {
+	if p == "" || q == "" {
+		return false
+	}
+	if p == q {
+		return true
+	}
+	return sameGitDirIdentity(a.gitDirIdentityFor(p), a.gitDirIdentityFor(q))
+}
+
+func (a *App) isSelectedGitRoot(root string) bool {
+	if root == "" || a.git.root == "" {
+		return false
+	}
+	if root == a.git.root {
+		return true
+	}
+	return sameGitDirIdentity(a.resolveAndNoteGitDirIdentity(root), a.gitRootIdentity())
+}
+
+func (a *App) invalidateWorkingCopyRoots() {
+	a.git.dirIndex.workingCopyRootsValid = false
+}
+
+func (a *App) currentWorkingCopyRootsKey() workingCopyRootsCacheKey {
+	key := workingCopyRootsCacheKey{
+		selectionEnabled:   a.gitRepositorySelectionEnabled(),
+		repositoriesLoaded: a.git.repositoriesLoaded,
+		repositoriesLen:    len(a.git.repositories),
+		root:               a.git.root,
+		worktreesLen:       len(a.git.worktrees.list),
+		revealedLen:        len(a.git.worktrees.revealed),
+		worktreesSeq:       a.git.worktrees.seq,
+	}
+	if n := len(a.git.repositories); n > 0 {
+		key.repositoriesFirst = a.git.repositories[0]
+		key.repositoriesLast = a.git.repositories[n-1]
+	}
+	if n := len(a.git.worktrees.list); n > 0 {
+		key.worktreesFirst = a.git.worktrees.list[0].Path
+		key.worktreesLast = a.git.worktrees.list[n-1].Path
+	}
+	return key
+}
 
 type gitWorkingCopy struct {
 	changes       []git.Change
@@ -29,27 +249,8 @@ type gitWorkingCopy struct {
 	busy                                           bool
 	merging                                        bool
 	closed                                         bool
-	// closedSet records that closed was decided, so a checkout that is
-	// not the one showing starts folded while its own is decided too.
-	closedSet  bool
-	refreshSeq uint64
-	diffSeq    uint64
-}
-
-// closedByDefault reports whether the checkout at root starts folded in
-// the Changes list: other checkouts of the selected repository do, so
-// that the changes the window shows, and those of repositories it
-// discovered, stay the ones in the way.
-func (a *App) workingCopyClosedByDefault(root string) bool {
-	if sameDirectory(root, a.git.root) || len(a.git.worktrees.list) < 2 {
-		return false
-	}
-	for _, repository := range a.git.repositories {
-		if sameDirectory(repository, root) {
-			return false
-		}
-	}
-	return true
+	refreshSeq                                     uint64
+	diffSeq                                        uint64
 }
 
 func (a *App) showsRepositoryChanges() bool {
@@ -59,14 +260,22 @@ func (a *App) showsRepositoryChanges() bool {
 	if a.gitRepositorySelectionEnabled() && a.git.repositoriesLoaded && len(a.git.repositories) > 0 {
 		return true
 	}
-	return a.selectedRepositoryHasWorktrees()
+	return a.selectedRepositoryHasRevealedWorktrees()
 }
 
-// selectedRepositoryHasWorktrees reports whether the changes list has
-// more than the repository's own checkout to show.
-func (a *App) selectedRepositoryHasWorktrees() bool {
-	for _, worktree := range a.git.worktrees.list {
-		if !worktree.Main && !worktree.Bare && !worktree.Prunable {
+// selectedRepositoryHasRevealedWorktrees reports whether the user chose
+// another checkout to show beside the one the window opened.
+func (a *App) selectedRepositoryHasRevealedWorktrees() bool {
+	if len(a.git.worktrees.list) == 0 || len(a.git.worktrees.revealed) == 0 {
+		return false
+	}
+	rootID := a.gitRootIdentity()
+	for i, worktree := range a.git.worktrees.list {
+		if worktree.Bare || worktree.Prunable {
+			continue
+		}
+		wtID := a.gitWorktreeIdentity(i, worktree.Path)
+		if !sameGitDirIdentity(wtID, rootID) && a.git.worktrees.revealsIdentity(worktree.Path, wtID) {
 			return true
 		}
 	}
@@ -74,46 +283,105 @@ func (a *App) selectedRepositoryHasWorktrees() bool {
 }
 
 // workingCopyRoots are the checkouts whose changes the Changes list
-// shows: the workspace's repositories, or the selected one, and the
-// worktrees added to it. Each is read with git status of its own, and
+// shows: the workspace's repositories, or the selected one, and linked
+// worktrees the user chose. Each is read with git status of its own, and
 // staged, committed and discarded there.
 func (a *App) workingCopyRoots() []string {
+	key := a.currentWorkingCopyRootsKey()
+	if a.git.dirIndex.workingCopyRootsValid && a.git.dirIndex.workingCopyRootsKey == key {
+		return a.git.dirIndex.workingCopyRootsCache
+	}
+	roots := a.computeWorkingCopyRoots()
+	a.git.dirIndex.workingCopyRootsCache = roots
+	a.git.dirIndex.workingCopyRootsKey = key
+	a.git.dirIndex.workingCopyRootsValid = true
+	return roots
+}
+
+func (a *App) computeWorkingCopyRoots() []string {
 	var roots []string
 	if a.gitRepositorySelectionEnabled() && a.git.repositoriesLoaded && len(a.git.repositories) > 0 {
 		roots = slices.Clone(a.git.repositories)
 	} else if a.git.root != "" {
 		roots = []string{a.git.root}
 	}
-	for _, worktree := range a.git.worktrees.list {
-		if worktree.Bare || worktree.Prunable || sameDirectory(worktree.Path, a.git.root) {
+	if len(a.git.worktrees.list) == 0 || len(a.git.worktrees.revealed) == 0 {
+		return roots
+	}
+	rootID := a.gitRootIdentity()
+	seenKeys := make(map[string]struct{}, len(roots))
+	var seenInfos []os.FileInfo
+	for _, root := range roots {
+		id := a.gitDirIdentityFor(root)
+		if id.key != "" {
+			seenKeys[id.key] = struct{}{}
+		}
+		if id.info != nil {
+			seenInfos = append(seenInfos, id.info)
+		}
+	}
+	for i, worktree := range a.git.worktrees.list {
+		if worktree.Bare || worktree.Prunable {
 			continue
 		}
-		if !slices.ContainsFunc(roots, func(root string) bool { return sameDirectory(root, worktree.Path) }) {
-			roots = append(roots, worktree.Path)
+		wtID := a.gitWorktreeIdentity(i, worktree.Path)
+		if sameGitDirIdentity(wtID, rootID) || !a.git.worktrees.revealsIdentity(worktree.Path, wtID) {
+			continue
+		}
+		if _, dup := seenKeys[wtID.key]; dup {
+			continue
+		}
+		if wtID.info != nil && slices.ContainsFunc(seenInfos, func(info os.FileInfo) bool { return os.SameFile(info, wtID.info) }) {
+			continue
+		}
+		roots = append(roots, worktree.Path)
+		if wtID.key != "" {
+			seenKeys[wtID.key] = struct{}{}
+		}
+		if wtID.info != nil {
+			seenInfos = append(seenInfos, wtID.info)
 		}
 	}
 	return roots
+}
+
+func gitChangeTabKeyFor(root string, change git.Change, staged, scoped bool) string {
+	if change.Conflicted() {
+		return gitConflictTabKeyFor(root, change.Path, scoped)
+	}
+	if scoped {
+		return diffTab(root+"\x00"+change.Path, staged)
+	}
+	return diffTab(change.Path, staged)
 }
 
 func (a *App) gitChangeTabKey(root string, change git.Change, staged bool) string {
 	if change.Conflicted() {
 		return a.gitConflictTabKey(root, change.Path)
 	}
-	if a.workingCopyAt(root) != nil && !sameDirectory(root, a.git.root) {
-		return diffTab(root+"\x00"+change.Path, staged)
-	}
-	return diffTab(change.Path, staged)
+	return gitChangeTabKeyFor(root, change, staged, a.workingCopyAt(root) != nil && !a.isSelectedGitRoot(root))
 }
 
 // workingCopyAt is the changes group read for the checkout at root, or
 // nil when the checkout is read as the repository's own.
 func (a *App) workingCopyAt(root string) *gitWorkingCopy {
+	if root == "" || len(a.git.workingCopies) == 0 {
+		return nil
+	}
 	if workingCopy, ok := a.git.workingCopies[root]; ok {
 		return workingCopy
 	}
-	for candidate, workingCopy := range a.git.workingCopies {
-		if sameDirectory(candidate, root) {
+	id := a.resolveAndNoteGitDirIdentity(root)
+	if id.key != "" {
+		if workingCopy, ok := a.git.dirIndex.workingCopiesByKey[id.key]; ok {
 			return workingCopy
+		}
+	}
+	if id.info != nil || len(a.git.workingCopies) != len(a.git.dirIndex.workingCopiesByKey) {
+		for candidate, workingCopy := range a.git.workingCopies {
+			if sameGitDirIdentity(a.gitDirIdentityFor(candidate), id) {
+				return workingCopy
+			}
 		}
 	}
 	return nil
@@ -161,7 +429,7 @@ func (a *App) gitWorkingCopiesNavigator() {
 			if a.git.changesClosed {
 				return
 			}
-			ui.ScrollView().Key("git-changes-tree").Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.ScrollView().Key("git-changes-tree").Style(s.Grow(1), s.Width(s.Fill)).TrackScroll(a.gitChangesScroll()).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(gitSidebarRepositoryGap)).Children(func() {
 					for _, root := range a.workingCopyRoots() {
 						workingCopy := a.workingCopyAt(root)
@@ -196,9 +464,7 @@ func (a *App) gitWorkingCopyGroup(root string, workingCopy *gitWorkingCopy, leve
 			unstaged++
 		}
 	}
-	if !workingCopy.closedSet {
-		workingCopy.closed, workingCopy.closedSet = a.workingCopyClosedByDefault(root), true
-	}
+	selectedCheckout := a.isSelectedGitRoot(root)
 	worktree, isWorktree := a.gitWorktreeAt(root)
 	label := a.gitRepositoryLabel(root)
 	icon := icons.Git
@@ -216,11 +482,11 @@ func (a *App) gitWorkingCopyGroup(root string, workingCopy *gitWorkingCopy, leve
 		a.repoDisclosure(level, label, icon, workingCopy.closed, func() {
 			workingCopy.closed = !workingCopy.closed
 		}, func() {
-			busy := workingCopy.busy || root == a.git.root && a.git.busy
+			busy := workingCopy.busy || selectedCheckout && a.git.busy
 			if isWorktree {
 				// A worktree's own actions stay reachable while its
 				// changes are folded.
-				current := sameDirectory(worktree.Path, a.git.root)
+				current := selectedCheckout
 				glyphButton(icons.GitOpen, locales.GitWorktreeOpen(), locales.GitWorktreeOpen(), false, current).OnClick(func() {
 					a.openGitWorktree(worktree.Path)
 				})
@@ -232,7 +498,7 @@ func (a *App) gitWorkingCopyGroup(root string, workingCopy *gitWorkingCopy, leve
 			if workingCopy.closed {
 				return
 			}
-			if root == a.git.root && len(workingCopy.changes) > 0 {
+			if selectedCheckout && len(workingCopy.changes) > 0 {
 				glyphButton(icons.Stash, locales.MsgStash(), locales.MsgStash(), false, busy || a.git.stashing).OnClick(a.beginStash)
 			}
 		})
@@ -250,7 +516,7 @@ func (a *App) gitWorkingCopyGroup(root string, workingCopy *gitWorkingCopy, leve
 		if workingCopy.err != "" {
 			ui.Text(workingCopy.err).Style(s.FontSize(11), s.TextColor(mutedColor), s.Padding(4, sidebarInset, 0, gitFoldInset(level)))
 		}
-		if root == a.git.root && a.git.stashing {
+		if selectedCheckout && a.git.stashing {
 			a.stashBar(level)
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -264,12 +530,12 @@ func (a *App) gitWorkingCopyGroup(root string, workingCopy *gitWorkingCopy, leve
 		if len(workingCopy.changes) == 0 && !workingCopy.loading && workingCopy.err == "" {
 			ui.Text(locales.MsgNoChanges()).Style(s.FontSize(a.sidebarFontSize), s.TextColor(mutedColor), s.Padding(gitSidebarEmptyInset, sidebarInset, 0, gitFoldInset(level)+gitSidebarTreeIndent), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 		}
-		busy := workingCopy.busy || root == a.git.root && a.git.busy
+		busy := workingCopy.busy || selectedCheckout && a.git.busy
 		rowInset := gitFoldRowInset(level + 1)
 		if conflicts > 0 {
 			a.gitSection("git-section:"+root+":conflicted", gitConflictText("gitConflictedFiles"), conflicts, &workingCopy.conflictedClosed, level+1, nil)
 			if !workingCopy.conflictedClosed {
-				a.gitChangeRows(root, workingCopy, workingCopy.changes, gitChangeTreeSection{conflicted: true}, rowInset)
+				a.gitChangeRows(root, workingCopy, selectedCheckout, workingCopy.changes, gitChangeTreeSection{conflicted: true}, rowInset)
 			}
 		}
 		if staged > 0 {
@@ -277,7 +543,7 @@ func (a *App) gitWorkingCopyGroup(root string, workingCopy *gitWorkingCopy, leve
 				a.gitSectionActions(root, workingCopy, workingCopy.changes, true, busy)
 			})
 			if !workingCopy.stagedClosed {
-				a.gitWorkingCopyRows(root, workingCopy, true, rowInset)
+				a.gitWorkingCopyRows(root, workingCopy, selectedCheckout, true, rowInset)
 			}
 		}
 		if unstaged > 0 {
@@ -285,50 +551,79 @@ func (a *App) gitWorkingCopyGroup(root string, workingCopy *gitWorkingCopy, leve
 				a.gitSectionActions(root, workingCopy, workingCopy.changes, false, busy)
 			})
 			if !workingCopy.unstagedClosed {
-				a.gitWorkingCopyRows(root, workingCopy, false, rowInset)
+				a.gitWorkingCopyRows(root, workingCopy, selectedCheckout, false, rowInset)
 			}
 		}
-		if root == a.git.root {
+		if selectedCheckout {
 			a.stashRows(level + 1)
 		}
 	})
 }
 
-// gitWorktreeAt names the worktree of the selected repository at root,
-// and whether a worktree is there rather than the repository itself.
-func (a *App) gitWorktreeAt(root string) (git.Worktree, bool) {
-	for _, worktree := range a.git.worktrees.list {
-		if worktree.Main || worktree.Bare || worktree.Prunable {
+// gitCheckoutAt names any usable checkout of the selected repository at
+// root, including its main checkout when the window opened a linked one.
+func (a *App) gitCheckoutAt(root string) (git.Worktree, bool) {
+	if root == "" || len(a.git.worktrees.list) == 0 {
+		return git.Worktree{}, false
+	}
+	id := a.resolveAndNoteGitDirIdentity(root)
+	if len(a.git.worktrees.activeByKey) > 0 {
+		if worktree, ok := a.git.worktrees.activeByKey[id.key]; ok {
+			return worktree, true
+		}
+		if id.info == nil {
+			return git.Worktree{}, false
+		}
+	}
+	for i, worktree := range a.git.worktrees.list {
+		if worktree.Bare || worktree.Prunable {
 			continue
 		}
-		if sameDirectory(worktree.Path, root) {
+		if sameGitDirIdentity(a.gitWorktreeIdentity(i, worktree.Path), id) {
 			return worktree, true
 		}
 	}
 	return git.Worktree{}, false
 }
 
-func (a *App) gitWorkingCopyRows(root string, workingCopy *gitWorkingCopy, staged bool, rowInset float32) {
-	a.gitChangeRows(root, workingCopy, workingCopy.changes, gitChangeTreeSection{staged: staged}, rowInset)
+// gitWorktreeAt names the linked worktree of the selected repository at
+// root, and whether a worktree is there rather than the repository itself.
+func (a *App) gitWorktreeAt(root string) (git.Worktree, bool) {
+	worktree, ok := a.gitCheckoutAt(root)
+	if !ok || worktree.Main {
+		return git.Worktree{}, false
+	}
+	return worktree, true
+}
+
+func (a *App) gitWorkingCopyRows(root string, workingCopy *gitWorkingCopy, selectedCheckout, staged bool, rowInset float32) {
+	a.gitChangeRows(root, workingCopy, selectedCheckout, workingCopy.changes, gitChangeTreeSection{staged: staged}, rowInset)
 }
 
 func (a *App) reconcileGitWorkingCopies() {
-	if !a.gitRepositorySelectionEnabled() && !a.selectedRepositoryHasWorktrees() {
-		a.git.workingCopies = nil
+	a.git.worktrees.rebuildActiveIndex(a)
+	a.invalidateWorkingCopyRoots()
+	if !a.gitRepositorySelectionEnabled() && !a.selectedRepositoryHasRevealedWorktrees() {
+		a.clearGitWorkingCopies()
 		a.reconcileGitMetadataWatches()
 		a.reconcileGitWorkingTreeWatches()
 		return
 	}
 	roots := a.workingCopyRoots()
 	workingCopies := make(map[string]*gitWorkingCopy, len(roots))
+	workingCopiesByKey := make(map[string]*gitWorkingCopy, len(roots))
 	for _, root := range roots {
 		workingCopy := a.workingCopyAt(root)
 		if workingCopy == nil {
 			workingCopy = &gitWorkingCopy{}
 		}
 		workingCopies[root] = workingCopy
+		if key := a.gitDirIdentityFor(root).key; key != "" {
+			workingCopiesByKey[key] = workingCopy
+		}
 	}
 	a.git.workingCopies = workingCopies
+	a.git.dirIndex.workingCopiesByKey = workingCopiesByKey
 	// The selected repository's own changes are already read with its
 	// status; a group created for it shows them at once rather than after
 	// the next refresh.
@@ -369,7 +664,7 @@ func (a *App) refreshUnreadGitWorkingCopies() {
 		return
 	}
 	for _, root := range a.workingCopyRoots() {
-		if sameDirectory(root, a.git.root) {
+		if a.isSelectedGitRoot(root) {
 			continue
 		}
 		if workingCopy := a.workingCopyAt(root); workingCopy != nil && !workingCopy.read {
@@ -383,7 +678,7 @@ func (a *App) refreshGitWorkingCopies() {
 		return
 	}
 	for _, root := range a.workingCopyRoots() {
-		if !sameDirectory(root, a.git.root) {
+		if !a.isSelectedGitRoot(root) {
 			a.refreshGitWorkingCopy(root)
 		}
 	}
@@ -401,13 +696,22 @@ func (a *App) refreshGitWorkingCopy(root string) {
 	}
 	workingCopy.loading = true
 	workingCopy.refreshSeq++
-	seq, gen, ctx := workingCopy.refreshSeq, a.gen, a.wsCtx
+	seq, gen, ctx := workingCopy.refreshSeq, a.gen, a.gitCtx()
 	counting := a.navigator.Get() == navGit && !a.sidebarOff.Get()
-	go func() {
+	a.safeGo("app/git_working_copies/refreshGitWorkingCopy", func() {
 		state, err := git.Sync(ctx, root, counting)
+		rootID := resolveGitDirIdentity(root)
+		var stateRootID gitDirIdentity
+		if state.Root != "" && state.Root != root {
+			stateRootID = resolveGitDirIdentity(state.Root)
+		}
 		a.post.Post(func() {
 			if a.gen != gen || a.workingCopyAt(root) != workingCopy || workingCopy.refreshSeq != seq {
 				return
+			}
+			a.noteGitDirIdentity(root, rootID)
+			if stateRootID.key != "" {
+				a.noteGitDirIdentity(state.Root, stateRootID)
 			}
 			workingCopy.loading = false
 			workingCopy.read = true
@@ -431,7 +735,7 @@ func (a *App) refreshGitWorkingCopy(root string) {
 				a.refreshGitWorkingCopy(root)
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) runGitWorkingCopyAction(root string, args ...string) {
@@ -446,7 +750,7 @@ func (a *App) runGitWorkingCopyActions(root string, steps [][]string) {
 	if root == "" || workingCopy == nil || workingCopy.busy || len(steps) == 0 || a.wsCtx == nil {
 		return
 	}
-	active := sameDirectory(root, a.git.root)
+	active := a.isSelectedGitRoot(root)
 	if active && a.git.busy {
 		return
 	}
@@ -457,8 +761,8 @@ func (a *App) runGitWorkingCopyActions(root string, steps [][]string) {
 	if active {
 		a.setGitBusy(true)
 	}
-	ctx, gen := a.wsCtx, a.gen
-	go func() {
+	ctx, gen := a.gitCtx(), a.gen
+	a.safeGo("app/git_working_copies/runGitWorkingCopyActions", func() {
 		var err error
 		for _, args := range steps {
 			if _, err = git.Command(ctx, root, args...); err != nil {
@@ -489,7 +793,7 @@ func (a *App) runGitWorkingCopyActions(root string, steps [][]string) {
 				a.refreshGitWorkingCopy(root)
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) stageGitWorkingCopyChanges(root string, staged bool, changes []git.Change) {
@@ -570,8 +874,8 @@ func (a *App) discardGitWorkingCopyChanges(root string, changes []git.Change) {
 			if active {
 				a.setGitBusy(true)
 			}
-			ctx, gen, trash := a.wsCtx, a.gen, a.host.TrashItem
-			go func() {
+			ctx, gen, trash := a.gitCtx(), a.gen, a.host.TrashItem
+			a.safeGo("app/git_working_copies/discardGitWorkingCopyChanges", func() {
 				var firstErr error
 				for i, change := range changes {
 					var err error
@@ -620,7 +924,7 @@ func (a *App) discardGitWorkingCopyChanges(root string, changes []git.Change) {
 						a.refreshGitWorkingCopy(root)
 					}
 				})
-			}()
+			})
 		}},
 		{locales.Cancel(), func() {
 			if a.deleteConfirm.Get() == q {

@@ -17217,3 +17217,495 @@ func MobileAboutDetail() string {
 func (msgs Messages) MobileAboutDetail() string {
 	return Catalog.Format(msgs.locale, "mobileAboutDetail", nil)
 }
+
+// SettingsExportConfig says "Export Settings…"
+// in the language the app shows.
+func SettingsExportConfig() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsExportConfig() })
+}
+
+// SettingsExportConfig says "Export Settings…"
+// in the language of msgs.
+func (msgs Messages) SettingsExportConfig() string {
+	return Catalog.Format(msgs.locale, "settingsExportConfig", nil)
+}
+
+// SettingsImportConfig says "Import Settings…"
+// in the language the app shows.
+func SettingsImportConfig() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsImportConfig() })
+}
+
+// SettingsImportConfig says "Import Settings…"
+// in the language of msgs.
+func (msgs Messages) SettingsImportConfig() string {
+	return Catalog.Format(msgs.locale, "settingsImportConfig", nil)
+}
+
+// SettingsExportImportHint says "Export or import human preferences only; trust and approvals stay local."
+// in the language the app shows.
+func SettingsExportImportHint() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsExportImportHint() })
+}
+
+// SettingsExportImportHint says "Export or import human preferences only; trust and approvals stay local."
+// in the language of msgs.
+func (msgs Messages) SettingsExportImportHint() string {
+	return Catalog.Format(msgs.locale, "settingsExportImportHint", nil)
+}
+
+// SettingsConfigExported says "Settings exported"
+// in the language the app shows.
+func SettingsConfigExported() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsConfigExported() })
+}
+
+// SettingsConfigExported says "Settings exported"
+// in the language of msgs.
+func (msgs Messages) SettingsConfigExported() string {
+	return Catalog.Format(msgs.locale, "settingsConfigExported", nil)
+}
+
+// SettingsConfigImported says "Settings imported"
+// in the language the app shows.
+func SettingsConfigImported() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsConfigImported() })
+}
+
+// SettingsConfigImported says "Settings imported"
+// in the language of msgs.
+func (msgs Messages) SettingsConfigImported() string {
+	return Catalog.Format(msgs.locale, "settingsConfigImported", nil)
+}
+
+// SettingsConfigImportStripped says "Settings imported (stripped local trust/approval fields: {keys})"
+// in the language the app shows.
+func SettingsConfigImportStripped(keys string) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsConfigImportStripped(keys) })
+}
+
+// SettingsConfigImportStripped says "Settings imported (stripped local trust/approval fields: {keys})"
+// in the language of msgs.
+func (msgs Messages) SettingsConfigImportStripped(keys string) string {
+	return Catalog.Format(msgs.locale, "settingsConfigImportStripped", map[string]any{"keys": keys})
+}
+
+// SettingsPortableImportTitle says "Portable Mode Detected"
+// in the language the app shows.
+func SettingsPortableImportTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPortableImportTitle() })
+}
+
+// SettingsPortableImportTitle says "Portable Mode Detected"
+// in the language of msgs.
+func (msgs Messages) SettingsPortableImportTitle() string {
+	return Catalog.Format(msgs.locale, "settingsPortableImportTitle", nil)
+}
+
+// SettingsPortableImportHint says "Copy host preferences into the portable data directory without modifying host files."
+// in the language the app shows.
+func SettingsPortableImportHint() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPortableImportHint() })
+}
+
+// SettingsPortableImportHint says "Copy host preferences into the portable data directory without modifying host files."
+// in the language of msgs.
+func (msgs Messages) SettingsPortableImportHint() string {
+	return Catalog.Format(msgs.locale, "settingsPortableImportHint", nil)
+}
+
+// SettingsPortableImportBtn says "Import Host Settings"
+// in the language the app shows.
+func SettingsPortableImportBtn() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPortableImportBtn() })
+}
+
+// SettingsPortableImportBtn says "Import Host Settings"
+// in the language of msgs.
+func (msgs Messages) SettingsPortableImportBtn() string {
+	return Catalog.Format(msgs.locale, "settingsPortableImportBtn", nil)
+}
+
+// SettingsModules says "Modules"
+// in the language the app shows.
+func SettingsModules() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsModules() })
+}
+
+// SettingsModules says "Modules"
+// in the language of msgs.
+func (msgs Messages) SettingsModules() string {
+	return Catalog.Format(msgs.locale, "settingsModules", nil)
+}
+
+// ModuleGit says "Git Version Control"
+// in the language the app shows.
+func ModuleGit() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleGit() })
+}
+
+// ModuleGit says "Git Version Control"
+// in the language of msgs.
+func (msgs Messages) ModuleGit() string {
+	return Catalog.Format(msgs.locale, "moduleGit", nil)
+}
+
+// ModuleGitHint says "Repository status, history, diff, and background fetch"
+// in the language the app shows.
+func ModuleGitHint() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleGitHint() })
+}
+
+// ModuleGitHint says "Repository status, history, diff, and background fetch"
+// in the language of msgs.
+func (msgs Messages) ModuleGitHint() string {
+	return Catalog.Format(msgs.locale, "moduleGitHint", nil)
+}
+
+// ModuleTerminal says "Integrated Terminal"
+// in the language the app shows.
+func ModuleTerminal() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleTerminal() })
+}
+
+// ModuleTerminal says "Integrated Terminal"
+// in the language of msgs.
+func (msgs Messages) ModuleTerminal() string {
+	return Catalog.Format(msgs.locale, "moduleTerminal", nil)
+}
+
+// ModuleTerminalHint says "Built-in pseudo-terminal panel and shell sessions"
+// in the language the app shows.
+func ModuleTerminalHint() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleTerminalHint() })
+}
+
+// ModuleTerminalHint says "Built-in pseudo-terminal panel and shell sessions"
+// in the language of msgs.
+func (msgs Messages) ModuleTerminalHint() string {
+	return Catalog.Format(msgs.locale, "moduleTerminalHint", nil)
+}
+
+// ModuleRemote says "Remote & Pull Requests"
+// in the language the app shows.
+func ModuleRemote() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleRemote() })
+}
+
+// ModuleRemote says "Remote & Pull Requests"
+// in the language of msgs.
+func (msgs Messages) ModuleRemote() string {
+	return Catalog.Format(msgs.locale, "moduleRemote", nil)
+}
+
+// ModuleRemoteHint says "GitHub pull request reviews and remote workspace helpers"
+// in the language the app shows.
+func ModuleRemoteHint() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleRemoteHint() })
+}
+
+// ModuleRemoteHint says "GitHub pull request reviews and remote workspace helpers"
+// in the language of msgs.
+func (msgs Messages) ModuleRemoteHint() string {
+	return Catalog.Format(msgs.locale, "moduleRemoteHint", nil)
+}
+
+// ModuleLSP says "Language Servers (LSP)"
+// in the language the app shows.
+func ModuleLSP() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleLSP() })
+}
+
+// ModuleLSP says "Language Servers (LSP)"
+// in the language of msgs.
+func (msgs Messages) ModuleLSP() string {
+	return Catalog.Format(msgs.locale, "moduleLSP", nil)
+}
+
+// ModuleLSPHint says "External language servers for diagnostics and semantic navigation"
+// in the language the app shows.
+func ModuleLSPHint() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleLSPHint() })
+}
+
+// ModuleLSPHint says "External language servers for diagnostics and semantic navigation"
+// in the language of msgs.
+func (msgs Messages) ModuleLSPHint() string {
+	return Catalog.Format(msgs.locale, "moduleLSPHint", nil)
+}
+
+// ModuleExtensions says "Declarative Extensions"
+// in the language the app shows.
+func ModuleExtensions() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleExtensions() })
+}
+
+// ModuleExtensions says "Declarative Extensions"
+// in the language of msgs.
+func (msgs Messages) ModuleExtensions() string {
+	return Catalog.Format(msgs.locale, "moduleExtensions", nil)
+}
+
+// ModuleExtensionsHint says "Manifest-based themes, grammars, commands, and capability grants"
+// in the language the app shows.
+func ModuleExtensionsHint() string {
+	return i18n.Say(func(l string) string { return In(l).ModuleExtensionsHint() })
+}
+
+// ModuleExtensionsHint says "Manifest-based themes, grammars, commands, and capability grants"
+// in the language of msgs.
+func (msgs Messages) ModuleExtensionsHint() string {
+	return Catalog.Format(msgs.locale, "moduleExtensionsHint", nil)
+}
+
+// TerminalAppearance says "Terminal Appearance"
+// in the language the app shows.
+func TerminalAppearance() string {
+	return i18n.Say(func(l string) string { return In(l).TerminalAppearance() })
+}
+
+// TerminalAppearance says "Terminal Appearance"
+// in the language of msgs.
+func (msgs Messages) TerminalAppearance() string {
+	return Catalog.Format(msgs.locale, "terminalAppearance", nil)
+}
+
+// TerminalAppearanceHint says "Follow the window appearance or stay light or dark"
+// in the language the app shows.
+func TerminalAppearanceHint() string {
+	return i18n.Say(func(l string) string { return In(l).TerminalAppearanceHint() })
+}
+
+// TerminalAppearanceHint says "Follow the window appearance or stay light or dark"
+// in the language of msgs.
+func (msgs Messages) TerminalAppearanceHint() string {
+	return Catalog.Format(msgs.locale, "terminalAppearanceHint", nil)
+}
+
+// TerminalFollowWindow says "Follow Window"
+// in the language the app shows.
+func TerminalFollowWindow() string {
+	return i18n.Say(func(l string) string { return In(l).TerminalFollowWindow() })
+}
+
+// TerminalFollowWindow says "Follow Window"
+// in the language of msgs.
+func (msgs Messages) TerminalFollowWindow() string {
+	return Catalog.Format(msgs.locale, "terminalFollowWindow", nil)
+}
+
+// TerminalMinContrast says "Minimum Contrast"
+// in the language the app shows.
+func TerminalMinContrast() string {
+	return i18n.Say(func(l string) string { return In(l).TerminalMinContrast() })
+}
+
+// TerminalMinContrast says "Minimum Contrast"
+// in the language of msgs.
+func (msgs Messages) TerminalMinContrast() string {
+	return Catalog.Format(msgs.locale, "terminalMinContrast", nil)
+}
+
+// TerminalMinContrastHint says "WCAG foreground contrast ratio floor (default 4.5)"
+// in the language the app shows.
+func TerminalMinContrastHint() string {
+	return i18n.Say(func(l string) string { return In(l).TerminalMinContrastHint() })
+}
+
+// TerminalMinContrastHint says "WCAG foreground contrast ratio floor (default 4.5)"
+// in the language of msgs.
+func (msgs Messages) TerminalMinContrastHint() string {
+	return Catalog.Format(msgs.locale, "terminalMinContrastHint", nil)
+}
+
+// TerminalExitedBanner says "Terminal process exited (code {code})."
+// in the language the app shows.
+func TerminalExitedBanner(code string) string {
+	return i18n.Say(func(l string) string { return In(l).TerminalExitedBanner(code) })
+}
+
+// TerminalExitedBanner says "Terminal process exited (code {code})."
+// in the language of msgs.
+func (msgs Messages) TerminalExitedBanner(code string) string {
+	return Catalog.Format(msgs.locale, "terminalExitedBanner", map[string]any{"code": code})
+}
+
+// TerminalRestart says "Restart"
+// in the language the app shows.
+func TerminalRestart() string {
+	return i18n.Say(func(l string) string { return In(l).TerminalRestart() })
+}
+
+// TerminalRestart says "Restart"
+// in the language of msgs.
+func (msgs Messages) TerminalRestart() string {
+	return Catalog.Format(msgs.locale, "terminalRestart", nil)
+}
+
+// ColorTheme says "Color Theme"
+// in the language the app shows.
+func ColorTheme() string {
+	return i18n.Say(func(l string) string { return In(l).ColorTheme() })
+}
+
+// ColorTheme says "Color Theme"
+// in the language of msgs.
+func (msgs Messages) ColorTheme() string {
+	return Catalog.Format(msgs.locale, "colorTheme", nil)
+}
+
+// ColorThemeHint says "Built-in palette or hot-reloading JSON theme from the themes folder"
+// in the language the app shows.
+func ColorThemeHint() string {
+	return i18n.Say(func(l string) string { return In(l).ColorThemeHint() })
+}
+
+// ColorThemeHint says "Built-in palette or hot-reloading JSON theme from the themes folder"
+// in the language of msgs.
+func (msgs Messages) ColorThemeHint() string {
+	return Catalog.Format(msgs.locale, "colorThemeHint", nil)
+}
+
+// ColorThemeBuiltin says "Built-in"
+// in the language the app shows.
+func ColorThemeBuiltin() string {
+	return i18n.Say(func(l string) string { return In(l).ColorThemeBuiltin() })
+}
+
+// ColorThemeBuiltin says "Built-in"
+// in the language of msgs.
+func (msgs Messages) ColorThemeBuiltin() string {
+	return Catalog.Format(msgs.locale, "colorThemeBuiltin", nil)
+}
+
+// ColorThemeFork says "New Theme Draft…"
+// in the language the app shows.
+func ColorThemeFork() string {
+	return i18n.Say(func(l string) string { return In(l).ColorThemeFork() })
+}
+
+// ColorThemeFork says "New Theme Draft…"
+// in the language of msgs.
+func (msgs Messages) ColorThemeFork() string {
+	return Catalog.Format(msgs.locale, "colorThemeFork", nil)
+}
+
+// ColorThemeImport says "Import VS Code Theme…"
+// in the language the app shows.
+func ColorThemeImport() string {
+	return i18n.Say(func(l string) string { return In(l).ColorThemeImport() })
+}
+
+// ColorThemeImport says "Import VS Code Theme…"
+// in the language of msgs.
+func (msgs Messages) ColorThemeImport() string {
+	return Catalog.Format(msgs.locale, "colorThemeImport", nil)
+}
+
+// ColorThemeApplyPreview says "Save Imported Theme"
+// in the language the app shows.
+func ColorThemeApplyPreview() string {
+	return i18n.Say(func(l string) string { return In(l).ColorThemeApplyPreview() })
+}
+
+// ColorThemeApplyPreview says "Save Imported Theme"
+// in the language of msgs.
+func (msgs Messages) ColorThemeApplyPreview() string {
+	return Catalog.Format(msgs.locale, "colorThemeApplyPreview", nil)
+}
+
+// ColorThemePreviewBanner says "Previewing imported theme: {name}"
+// in the language the app shows.
+func ColorThemePreviewBanner(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ColorThemePreviewBanner(name) })
+}
+
+// ColorThemePreviewBanner says "Previewing imported theme: {name}"
+// in the language of msgs.
+func (msgs Messages) ColorThemePreviewBanner(name string) string {
+	return Catalog.Format(msgs.locale, "colorThemePreviewBanner", map[string]any{"name": name})
+}
+
+// SettingsExtensions says "Extensions"
+// in the language the app shows.
+func SettingsExtensions() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsExtensions() })
+}
+
+// SettingsExtensions says "Extensions"
+// in the language of msgs.
+func (msgs Messages) SettingsExtensions() string {
+	return Catalog.Format(msgs.locale, "settingsExtensions", nil)
+}
+
+// ExtensionsApprove says "Approve"
+// in the language the app shows.
+func ExtensionsApprove() string {
+	return i18n.Say(func(l string) string { return In(l).ExtensionsApprove() })
+}
+
+// ExtensionsApprove says "Approve"
+// in the language of msgs.
+func (msgs Messages) ExtensionsApprove() string {
+	return Catalog.Format(msgs.locale, "extensionsApprove", nil)
+}
+
+// ExtensionsRevoke says "Revoke"
+// in the language the app shows.
+func ExtensionsRevoke() string {
+	return i18n.Say(func(l string) string { return In(l).ExtensionsRevoke() })
+}
+
+// ExtensionsRevoke says "Revoke"
+// in the language of msgs.
+func (msgs Messages) ExtensionsRevoke() string {
+	return Catalog.Format(msgs.locale, "extensionsRevoke", nil)
+}
+
+// ExtensionsEmpty says "No declarative extensions found in extensions directory."
+// in the language the app shows.
+func ExtensionsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).ExtensionsEmpty() })
+}
+
+// ExtensionsEmpty says "No declarative extensions found in extensions directory."
+// in the language of msgs.
+func (msgs Messages) ExtensionsEmpty() string {
+	return Catalog.Format(msgs.locale, "extensionsEmpty", nil)
+}
+
+// KeymapPreset says "Keymap Preset"
+// in the language the app shows.
+func KeymapPreset() string {
+	return i18n.Say(func(l string) string { return In(l).KeymapPreset() })
+}
+
+// KeymapPreset says "Keymap Preset"
+// in the language of msgs.
+func (msgs Messages) KeymapPreset() string {
+	return Catalog.Format(msgs.locale, "keymapPreset", nil)
+}
+
+// KeymapPresetHint says "Choose a preset keyboard shortcut scheme"
+// in the language the app shows.
+func KeymapPresetHint() string {
+	return i18n.Say(func(l string) string { return In(l).KeymapPresetHint() })
+}
+
+// KeymapPresetHint says "Choose a preset keyboard shortcut scheme"
+// in the language of msgs.
+func (msgs Messages) KeymapPresetHint() string {
+	return Catalog.Format(msgs.locale, "keymapPresetHint", nil)
+}
+
+// OpenAsText says "Open as Text"
+// in the language the app shows.
+func OpenAsText() string {
+	return i18n.Say(func(l string) string { return In(l).OpenAsText() })
+}
+
+// OpenAsText says "Open as Text"
+// in the language of msgs.
+func (msgs Messages) OpenAsText() string {
+	return Catalog.Format(msgs.locale, "openAsText", nil)
+}

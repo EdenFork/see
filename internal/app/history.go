@@ -94,8 +94,8 @@ func (a *App) loadHistory(reset bool) {
 	if reset {
 		skip, lanes = 0, nil
 	}
-	seq, gen, ctx, root, all, head, path := h.seq, a.gen, a.wsCtx, a.git.root, h.all, a.git.head, h.path
-	go func() {
+	seq, gen, ctx, root, all, head, path := h.seq, a.gen, a.gitCtx(), a.git.root, h.all, a.git.head, h.path
+	a.safeGo("app/history/loadHistory", func() {
 		commits, err := git.LogFile(ctx, root, all, skip, historyPage, path)
 		lanes = git.Graph(commits, lanes)
 		var unpushed, incoming, mainline map[string]bool
@@ -135,7 +135,7 @@ func (a *App) loadHistory(reset bool) {
 				h.lanesW = max(h.lanesW, len(c.Before), len(c.After), c.Lane+1)
 			}
 		})
-	}()
+	})
 }
 
 // gitChangesHeader is the head of the Git navigator's changes: their
@@ -596,8 +596,8 @@ func (a *App) loadCommitViewWhen(v *commitView, valid func() bool) {
 	cm := v.commit
 	v.loading, v.err = true, ""
 	v.filesLoaded, v.filesLoading = false, false
-	gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.wsCtx, a.git.root
-	go func() {
+	gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.gitCtx(), a.git.root
+	a.safeGo("app/history/loadCommitViewWhen", func() {
 		d, msg, files, err := a.readCommitDetails(ctx, root, cm.Hash, cm.Email)
 		a.post.Post(func() {
 			if a.gen != gen || a.git.scopeSeq != scopeSeq {
@@ -614,7 +614,7 @@ func (a *App) loadCommitViewWhen(v *commitView, valid func() bool) {
 				v.err = gitErrLine(err)
 			}
 		})
-	}()
+	})
 }
 
 // loadCommitFilesView reads a commit's diffs after its summary, as a
@@ -625,8 +625,8 @@ func (a *App) loadCommitFilesView(v *commitView) {
 	}
 	v.filesLoading = true
 	cm, d := v.commit, v.details
-	gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.wsCtx, a.git.root
-	go func() {
+	gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.gitCtx(), a.git.root
+	a.safeGo("app/history/loadCommitFilesView", func() {
 		files := a.readCommitFiles(ctx, root, cm.Hash, d)
 		a.post.Post(func() {
 			if a.gen != gen || a.git.scopeSeq != scopeSeq {
@@ -636,7 +636,7 @@ func (a *App) loadCommitFilesView(v *commitView) {
 			v.files, v.filesLoaded, v.filesLoading = files, true, false
 			bumpGitView(v.viewRevision)
 		})
-	}()
+	})
 }
 
 // openCommitFile shows the diff of a file of a commit beside the others.
@@ -649,19 +649,14 @@ func (a *App) openCommitFile(g *group, cm git.Commit, f git.FileStat) {
 		return
 	}
 	a.git.diffSeq++
-	seq, gen, ctx, root := a.git.diffSeq, a.gen, a.wsCtx, a.git.root
-	go func() {
+	seq, gen, ctx, root := a.git.diffSeq, a.gen, a.gitCtx(), a.git.root
+	a.safeGo("app/history/openCommitFile", func() {
 		out, err := git.CommitFileDiff(ctx, root, hash, f)
 		patches, parseErr := editor.ParsePatch(string(out))
-		var v *gitDiffTab
-		if err == nil && parseErr == nil && len(patches) > 0 && !patches[0].Binary {
-			v = a.newGitDiffTab(patches[0], f.Path, false)
-			v.rev, v.hash, v.oldPath = cm.Short, hash, f.OldPath
-			v.state.LineSelection = true
-			v.state.NoLineNumbers = false
-			v.state.OnLineSelection = func(r editor.DiffLineRange) {
-				v.lineSel, v.lineSelOn = r, true
-			}
+		var patch editor.FilePatch
+		hasPatch := err == nil && parseErr == nil && len(patches) > 0 && !patches[0].Binary
+		if hasPatch {
+			patch = patches[0]
 		}
 		a.post.Post(func() {
 			if a.gen != gen || a.git.diffSeq != seq || a.layout.find(g) == nil {
@@ -671,9 +666,16 @@ func (a *App) openCommitFile(g *group, cm git.Commit, f git.FileStat) {
 			case err != nil:
 				a.fail(locales.MsgGitDiff() + gitErrLine(err))
 				return
-			case v == nil:
+			case !hasPatch:
 				a.fail(locales.MsgNoTextDiffAvailableFor() + f.Path)
 				return
+			}
+			v := a.newGitDiffTab(patch, f.Path, false)
+			v.rev, v.hash, v.oldPath = cm.Short, hash, f.OldPath
+			v.state.LineSelection = true
+			v.state.NoLineNumbers = false
+			v.state.OnLineSelection = func(r editor.DiffLineRange) {
+				v.lineSel, v.lineSelOn = r, true
 			}
 			if g.diffs == nil {
 				g.diffs = map[string]*gitDiffTab{}
@@ -690,7 +692,7 @@ func (a *App) openCommitFile(g *group, cm git.Commit, f git.FileStat) {
 			a.activateIn(g, key)
 			a.recordActiveTab(g)
 		})
-	}()
+	})
 }
 
 // commitFileBar is the bar under a commit's file open as a diff: the

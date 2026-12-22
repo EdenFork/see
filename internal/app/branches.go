@@ -94,8 +94,8 @@ func (a *App) showBranchPicker(at ui.Rect, compare bool, target *group) {
 	p.open, p.query, p.appliedQuery, p.sel, p.err, p.loading, p.at = true, "", "", 0, "", true, at
 	p.compare, p.target = compare, target
 	p.seq++
-	seq, gen, scopeSeq, ctx, root := p.seq, a.gen, a.git.scopeSeq, a.wsCtx, a.git.root
-	go func() {
+	seq, gen, scopeSeq, ctx, root := p.seq, a.gen, a.git.scopeSeq, a.gitCtx(), a.git.root
+	a.safeGo("app/branches/showBranchPicker", func() {
 		bs, err := git.Branches(ctx, root)
 		a.post.Post(func() {
 			if a.gen != gen || a.git.scopeSeq != scopeSeq || p.seq != seq {
@@ -112,7 +112,7 @@ func (a *App) showBranchPicker(at ui.Rect, compare bool, target *group) {
 				a.previewBranchItem(items[p.sel])
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) closeBranchPicker() {
@@ -170,7 +170,7 @@ func (a *App) previewBranchItem(it branchItem) {
 	p.previewOpenCount = len(openFiles)
 	branches := slices.Clone(p.branches)
 	root, gen, seq := a.git.root, a.gen, p.previewSeq
-	ctx, cancel := context.WithCancel(a.wsCtx)
+	ctx, cancel := context.WithCancel(a.gitCtx())
 	p.previewCancel = cancel
 	p.previewTimer = time.AfterFunc(branchPreviewDebounce, func() {
 		if ctx.Err() != nil {
@@ -180,11 +180,11 @@ func (a *App) previewBranchItem(it branchItem) {
 			if !a.branchPreviewCurrent(key, gen, seq, ctx) {
 				return
 			}
-			go func() {
+			a.safeGo("app/branches/previewBranchItem", func() {
 				preview, err := git.PreviewBranch(ctx, root, b, branches)
 				files := affectedOpenBranchFiles(openFiles, preview.Changes)
 				a.post.Post(func() { a.finishBranchPreview(key, gen, seq, ctx, preview, files, err, cancel) })
-			}()
+			})
 		})
 	})
 }
@@ -354,7 +354,7 @@ func (a *App) chooseBranch(it branchItem) {
 	switch {
 	case it.create != "":
 		a.closeBranchPicker()
-		ctx, root := a.wsCtx, a.git.root
+		ctx, root := a.gitCtx(), a.git.root
 		a.runBranchJob("Created and switched to "+it.create+".", func() error {
 			return git.CreateBranch(ctx, root, it.create)
 		})
@@ -371,7 +371,7 @@ func (a *App) chooseBranch(it branchItem) {
 			a.selectBranchBase(*it.branch, p.target)
 		} else {
 			b, all := *it.branch, p.branches
-			ctx, root := a.wsCtx, a.git.root
+			ctx, root := a.gitCtx(), a.git.root
 			a.runBranchJob("Switched to "+b.LocalName()+".", func() error {
 				return git.Switch(ctx, root, b, all)
 			})
@@ -388,7 +388,7 @@ func (a *App) runBranchJob(done string, job func() error) {
 	}
 	a.setGitBusy(true)
 	gen, scopeSeq := a.gen, a.git.scopeSeq
-	go func() {
+	a.safeGo("app/branches/runBranchJob", func() {
 		err := job()
 		a.post.Post(func() {
 			if a.gen != gen || a.git.scopeSeq != scopeSeq {
@@ -405,7 +405,7 @@ func (a *App) runBranchJob(done string, job func() error) {
 			}
 			a.refreshGit()
 		})
-	}()
+	})
 }
 
 // gitErrLine is the part of a git error worth a line: its fatal or error

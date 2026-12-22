@@ -57,7 +57,9 @@ func (a *App) syncFoldingRanges(d *doc, st *editor.State) {
 			if ctx.Err() != nil || a.gen != gen || a.docs[d.path] != d || d.foldSeq != seq || d.buf.Version() != version {
 				return
 			}
-			go a.fetchFoldingRanges(ctx, d, m, snap, docURI, seq, gen)
+			a.safeGo("app/folding-ranges", func() {
+				a.fetchFoldingRanges(ctx, d, m, snap, docURI, seq, gen)
+			})
 		})
 	})
 }
@@ -74,6 +76,7 @@ func (a *App) fetchFoldingRanges(ctx context.Context, d *doc, m *langserver.Serv
 	}()
 	c, err := m.Get(ctx)
 	if err != nil {
+		a.logLSPWorkerError(m, "folding-ranges", err)
 		return
 	}
 	foldClient, ok := c.(foldingRangeClient)
@@ -81,10 +84,12 @@ func (a *App) fetchFoldingRanges(ctx context.Context, d *doc, m *langserver.Serv
 		return
 	}
 	if err := m.Sync(ctx, c, docURI, snap); err != nil {
+		a.logLSPWorkerError(m, "folding-ranges", err)
 		return
 	}
 	ranges, err := foldClient.FoldingRanges(ctx, docURI)
 	if err != nil {
+		a.logLSPWorkerError(m, "folding-ranges", err)
 		return // a failed range is invisible, not an error the reader asked for
 	}
 	a.post.Post(func() {

@@ -69,12 +69,13 @@ func (a *App) startWorkspaceFileWatch() {
 	targets := workspaceFileWatchTargets(workspaceFile)
 	gen := a.gen
 	for dir, bases := range targets {
-		go func(dir string, bases map[string]bool) {
+		dir, bases := dir, bases
+		a.safeGo("app/workspace-file-watch", func() {
 			w, err := watch(ctx, dir, mygo.FileWatchOptions{})
 			if err != nil {
 				a.post.Post(func() {
 					if a.gen == gen {
-						a.logf("workspace watch: %v", err)
+						a.logWarnf("workspace watch: %v", err)
 					}
 				})
 				return
@@ -100,7 +101,7 @@ func (a *App) startWorkspaceFileWatch() {
 					})
 				}
 			}
-		}(dir, bases)
+		})
 	}
 }
 
@@ -138,7 +139,7 @@ func (a *App) reloadCodeWorkspace(workspaceFile string) {
 		// Editors replace workspace files through a temporary name; a remove
 		// or half-written rename is followed by the complete file. Keeping the
 		// last valid membership is safer than dropping the workspace under the user.
-		a.logf("workspace reload: %v", err)
+		a.logWarnf("workspace reload: %v", err)
 		return
 	}
 	a.applyWorkspaceSettings(parsed.Settings)
@@ -156,14 +157,15 @@ func (a *App) startWatchFolder(root string) {
 	if cancel := a.watchCancels[root]; cancel != nil {
 		cancel()
 	}
-	ctx, cancel := context.WithCancel(a.wsCtx)
+	ctx, cancel := context.WithCancel(a.gitCtx())
 	a.watchCancels[root] = cancel
 	gen := a.gen
-	watchExclude := workspaceExcludeRules{patterns: a.workspaceSettings.FilesWatcherExclude, clauses: a.workspaceSettings.FilesWatcherExcludeWhen}
+	rootSettings := a.settingsForRoot(root)
+	watchExclude := workspaceExcludeRules{patterns: rootSettings.FilesWatcherExclude, clauses: rootSettings.FilesWatcherExcludeWhen}
 	current := func() bool {
 		return a.gen == gen && ctx.Err() == nil && a.isWorkspaceFolder(root)
 	}
-	go func() {
+	a.safeGo("app/watch/startWatchFolder", func() {
 		// What git ignores is left out first, as build output, so that a
 		// large project stays within what a watch can follow file by file.
 		// Single files git ignores are still watched, as an .env open in
@@ -216,7 +218,7 @@ func (a *App) startWatchFolder(root string) {
 				}
 			})
 		}
-	}()
+	})
 }
 
 // applyEvents refreshes what changes on disk touch: the loaded
@@ -239,6 +241,7 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 	}
 	dirs := map[string]bool{}
 	folderSettingsTouched := false
+	taskMarkersTouched := false
 	changes := map[*langserver.Server][]lsp.FileChange{}
 	restartSwift := false
 	notify := func(p string, kind lsp.FileChangeType) {
@@ -268,7 +271,7 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 	}
 	for _, ev := range evs {
 		if path.Base(ev.Path) == ".gitignore" || path.Base(ev.Path) == "exclude" && strings.Contains(ev.Path, ".git/info") {
-			a.rereadIgnoredAt(root, a.wsCtx, a.gen)
+			a.rereadIgnoredAt(root, a.gitCtx(), a.gen)
 		}
 		// What a watch reports is relative to the root; joining it
 		// confined keeps a malformed report from naming anything outside
@@ -279,6 +282,13 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 		}
 		if p == filepath.Join(root, ".vscode", "settings.json") {
 			folderSettingsTouched = true
+		}
+		if a.formatterCache != nil {
+			a.formatterCache.Invalidate(p)
+		}
+		switch filepath.Base(p) {
+		case "go.mod", "package.json", "Cargo.toml", "Makefile", "GNUmakefile", "pyproject.toml", "run.json":
+			taskMarkersTouched = true
 		}
 		switch ev.Op {
 		case mygo.FileHint:
@@ -339,15 +349,29 @@ func (a *App) applyEventsAt(root string, evs []mygo.FileEvent) {
 		a.restartSwiftLSP()
 	}
 	if folderSettingsTouched {
-		// The project's own nesting rules changed: apply them again, to
+		// The project's own nesting and exclude rules changed: apply them again, to
 		// every directory listed and not only to the one that holds them.
 		a.reloadFolderSettings()
+		for _, folder := range a.workspaceFolders {
+			a.startWatchFolder(folder.Path)
+		}
+		for dir := range a.dirs {
+			dirs[dir] = true
+		}
 	}
 	for dir := range dirs {
 		a.refreshDir(dir)
 	}
 	if folderSettingsTouched {
 		a.regroup()
+		a.invalidateQuickFiles()
+		a.filter.forQuery, a.filter.tree, a.filter.roots = "", nil, nil
+		if a.find.opts.Query != "" {
+			a.runFind()
+		}
+	}
+	if taskMarkersTouched {
+		a.refreshDiscoveredTasks()
 	}
 	if len(evs) > 0 {
 		a.quick.files, a.quick.err = nil, nil // Open Quickly lists them again when next opened
@@ -552,7 +576,7 @@ func (a *App) startExpandedDirWatch(root, dir string) {
 	current := func() bool {
 		return a.gen == gen && ctx.Err() == nil && a.dirWatches[dir] == handle && a.isWorkspaceFolder(root)
 	}
-	go func() {
+	a.safeGo("app/watch/expandedDir", func() {
 		w, err := watch(ctx, dir, mygo.FileWatchOptions{Recursive: false})
 		if err != nil {
 			missing := errors.Is(err, fs.ErrNotExist)
@@ -597,7 +621,7 @@ func (a *App) startExpandedDirWatch(root, dir string) {
 				}
 			})
 		}
-	}()
+	})
 }
 
 func joinWatchRel(base, rel string) string {
@@ -690,17 +714,9 @@ var readIgnored = func(ctx context.Context, root string) *git.Ignored {
 	return ig
 }
 
-// rereadIgnored reads what git ignores again after a .gitignore changed,
-// for the tree; the watch keeps what it was started with until the
-// workspace opens again.
-func (a *App) rereadIgnored() {
-	root, ctx, gen := a.root, a.wsCtx, a.gen
-	a.rereadIgnoredAt(root, ctx, gen)
-}
-
 func (a *App) rereadIgnoredAt(root string, ctx context.Context, gen int) {
 	rootsEpoch := a.workspaceRootsEpoch
-	go func() {
+	a.safeGo("app/watch/rereadIgnoredAt", func() {
 		ig := readIgnored(ctx, root)
 		a.post.Post(func() {
 			if a.gen == gen && a.workspaceRootsEpoch == rootsEpoch && a.isWorkspaceFolder(root) {
@@ -711,7 +727,7 @@ func (a *App) rereadIgnoredAt(root string, ctx context.Context, gen int) {
 				a.syncExpandedDirWatches()
 			}
 		})
-	}()
+	})
 }
 
 // gitIgnores reports whether git ignores p, a path of the workspace,

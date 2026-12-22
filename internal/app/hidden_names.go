@@ -2,7 +2,13 @@ package app
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+
+	"see/locales"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 type hiddenNameRules struct {
@@ -61,4 +67,46 @@ func (rules *hiddenNameRules) matches(slashRel string) bool {
 		}
 	}
 	return false
+}
+
+func (a *App) hiddenNamePatternRow() {
+	label := locales.HiddenNamePattern()
+	rules := a.hiddenRules()
+	if draft := a.settings.invalidNameRules; draft != nil {
+		rules = draft
+	}
+	pattern := ui.NewSignal(rules.pattern)
+	errMsg := ui.NewSignal("")
+	if rules.invalidLine != 0 {
+		errMsg.Set(locales.HiddenNamePatternError(strconv.Itoa(rules.invalidLine)))
+	}
+	detail := func() string {
+		if msg := errMsg.Get(); msg != "" {
+			return msg
+		}
+		return locales.HiddenNamePatternHelp()
+	}
+	ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(2)).Children(func() {
+		ui.Text(label)
+		ui.Text(detail).Style(style.FontSize(12), style.TextColor(mutedColor))
+	})
+	ui.TextArea(pattern).Placeholder("\\.csproj$\n\\.sln$").
+		OnChange(func() {
+			edited := compileHiddenNameRules(a.cfg.HiddenNames, pattern.Get())
+			if edited.invalidLine != 0 {
+				a.settings.invalidNameRules = edited
+				errMsg.Set(locales.HiddenNamePatternError(strconv.Itoa(edited.invalidLine)))
+				return
+			}
+			a.settings.invalidNameRules = nil
+			errMsg.Set("")
+			a.hidden = edited
+			a.cfg.HiddenNamePattern = pattern.Get()
+			a.filter.forQuery = ""
+			a.filter.refreshView()
+			a.settingsChanged()
+		}).
+		Label(label).
+		Style(style.Width(style.Percent(48)), style.MaxWidth(260), style.Height(68)).
+		Error(errMsg)
 }

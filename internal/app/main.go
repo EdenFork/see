@@ -9,8 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"see/internal/cli"
 	"see/internal/config"
+	"see/internal/datadir"
+	"see/internal/ipc"
+	"see/internal/safego"
 	"see/locales"
 	"slices"
 	"strings"
@@ -22,6 +26,7 @@ import (
 
 	"see/internal/platform"
 	"see/internal/shellpath"
+	"see/internal/uiguard"
 	"see/internal/workspace"
 )
 
@@ -45,12 +50,22 @@ func Main() {
 		}
 		return
 	}
+	crashRT, restoreCrashHandler := initCrashLogging("")
+	defer restoreCrashHandler()
+	defer func() {
+		if r := recover(); r != nil {
+			handleMainPanic(crashRT, r, debug.Stack())
+			os.Exit(1)
+		}
+	}()
 	name := appName()
 	mygo.App.SetName(name)
+	earlyReq, hasEarlyReq := cli.OpenRequest(os.Args[1:], "")
+	newInstance := (hasEarlyReq && earlyReq.NewInstance) || slices.Contains(os.Args[1:], "--new-instance") || slices.Contains(os.Args[1:], "-n")
 	// One See at a time, as Xcode: `see` and a second launch hand their
 	// folder to the app that runs, which opens it (OnSecondInstance). iOS
 	// runs one instance of an app itself.
-	if !platform.Mobile && !mygo.App.RequestSingleInstanceLock() {
+	if !platform.Mobile && !newInstance && !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 	if runtime.GOOS == "linux" {
@@ -63,14 +78,25 @@ func Main() {
 		mygo.Use(updater.Plugin)
 	}
 	cfg := config.Load(config.Path())
+	mygo.App.SetLocale(cfg.Language)
 	applyIconThemes(cfg)
 	a := newApp(cfg)
-	if note := configLoadNote(cfg); note != "" {
+	waitCoord := NewWaitCoordinator(nil)
+	a.waitCoord = waitCoord
+	a.attachDefaultLogSink()
+	crashRT.setUINotifier(a.notifyWorkerPanic)
+	if r, err := datadir.Resolve(); err == nil && r.Portable {
+		if hostDir, err := datadir.HostUserConfigDir(); err == nil && datadir.HasHostConfigToImport(r, hostDir) {
+			a.portableImportAvailable = true
+			a.portableHostConfigDir = hostDir
+		}
+	}
+	if note := configDiagnosticsNote(cfg); note != "" {
 		// The configuration degraded: tell the user what was reset rather
 		// than silently starting over, and keep it in the log where the
 		// welcome screen's note cannot reach.
-		for _, issue := range cfg.Issues() {
-			log.Printf("see: settings: %s", issue.Error())
+		for _, diag := range cfg.Diagnostics() {
+			log.Printf("see: settings: %s", diag.Error())
 		}
 		a.welcomeNote.Set(note)
 	}
@@ -122,7 +148,7 @@ func Main() {
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if !quitApproved {
 			for _, project := range projects {
-				if len(project.app.dirtyDocs()) > 0 {
+				if project.app.hasUnsaved() {
 					e.PreventDefault()
 					approveProjectQuit(append([]*projectWindow(nil), projects...), func() { quitApproved = true; mygo.App.Quit() })
 					return
@@ -134,6 +160,7 @@ func Main() {
 	})
 	mygo.App.WhenReady(func() {
 		a.version = mygo.App.Version()
+		crashRT.setVersion(a.version)
 		a.wakaTime = &wakaTimeIntegration{editorVersion: a.version}
 		// A validation finishing off the UI thread redraws the windows so
 		// the settings pane shows the answer it waited for. The integration's
@@ -197,13 +224,11 @@ func Main() {
 		primary := &projectWindow{app: a, win: win}
 		projects = append(projects, primary)
 		active = primary
+		hub := newTrustHub()
+		hub.register(a, func(fn func()) { win.Update(fn) }, func() bool { return !win.IsDestroyed() })
+		a.trustHub = hub
 		a.trustChanged = func() {
-			for _, p := range projects {
-				if !p.win.IsDestroyed() {
-					p.app.enforceTrust()
-					p.win.Update(func() {})
-				}
-			}
+			hub.broadcast(nil)
 		}
 		activate := func(p *projectWindow) {
 			active = p
@@ -264,7 +289,12 @@ func Main() {
 				}
 			}
 			child := newApp(cfg)
+			child.waitCoord = waitCoord
+			child.ipcServer = a.ipcServer
+			child.ipcEndpoint = a.ipcEndpoint
+			child.attachDefaultLogSink()
 			child.wakaTime = a.wakaTime
+			child.trustHub = hub
 			child.trustChanged = a.trustChanged
 			child.editorPrefsChanged = refreshEditorPrefs
 			child.gitDiscoveryChanged = refreshGitDiscovery
@@ -289,6 +319,7 @@ func Main() {
 			configureProjectWindowTabs(childWin)
 			p := &projectWindow{app: child, win: childWin}
 			projects = append(projects, p)
+			hub.register(child, func(fn func()) { childWin.Update(fn) }, func() bool { return !childWin.IsDestroyed() })
 			child.post.set(platform.SchedulerFunc(func(fn func()) { childWin.Update(fn) }))
 			host := newWindowHost(child, childWin)
 			host.own, host.welcomeSized = true, path == ""
@@ -323,10 +354,13 @@ func Main() {
 				childWin.Update(func() {
 					var closeProject func()
 					closeProject = func() {
-						if child.guardDirty(child.dirtyDocs(), closeProject) {
+						if child.guardDirtyAll(closeProject) {
 							return
 						}
 						child.closeWorkspace()
+						waitCoord.ReleaseApp(child)
+						child.closeLogs()
+						hub.unregister(child)
 						projects = slices.DeleteFunc(projects, func(item *projectWindow) bool { return item == p })
 						child.host.CloseSettings()
 						childWin.Destroy()
@@ -408,14 +442,14 @@ func Main() {
 
 		a.post.set(platform.SchedulerFunc(func(fn func()) { win.Update(func() { fn(); wins.sync() }) }))
 		if ready := shellpath.Ready(); ready != nil {
-			go func() {
+			safego.Go("app/main/Main", func() {
 				<-ready
 				win.Update(func() {
 					for _, project := range projects {
 						project.app.host.RefreshSettings()
 					}
 				})
-			}()
+			})
 		}
 		win.OnResize(func() {
 			win.Update(func() {
@@ -443,13 +477,15 @@ func Main() {
 					}
 					var closePrimary func()
 					closePrimary = func() {
-						if a.guardDirty(a.dirtyDocs(), closePrimary) {
+						if a.guardDirtyAll(closePrimary) {
 							return
 						}
 						a.closeWorkspace()
 						a.showWelcome.Set(false)
 						wins.sync()
-						if varSetMenu != nil {
+						if active == primary && len(projects) > 1 {
+							activate(projects[1])
+						} else if varSetMenu != nil {
 							varSetMenu()
 						}
 					}
@@ -461,7 +497,7 @@ func Main() {
 			if !quitting {
 				e.PreventDefault()
 				win.Update(func() {
-					if wins.closeWelcome(runtime.GOOS == "darwin") {
+					if wins.closeWelcome(runtime.GOOS == "darwin" || len(projects) > 1) {
 						mygo.App.Quit()
 					}
 				})
@@ -478,10 +514,22 @@ func Main() {
 			}
 			win.Update(func() {
 				switch {
-				case req.Project != "", req.Diff[0] != "", req.Stdin:
+				case req.Project != "":
 					p := windowForRequest(projects, req)
 					if p == nil {
 						p = openProject(req.Project, true)
+					}
+					p.app.openRequest(req)
+					wins.sync()
+					p.win.Show()
+					p.win.Focus()
+					p.win.Update(func() {})
+					return
+				case req.Diff[0] != "", req.Stdin, req.Merge[0] != "", len(req.Targets) > 1, req.AddFolder:
+					// Diffs, merges, stdin, folder additions, or multi-targets
+					p := primary
+					if req.NewWindow || (!req.AddFolder && req.Diff[0] == "" && !req.Stdin && req.Merge[0] == "" && a.root != "") {
+						p = openProject("", true)
 					}
 					p.app.openRequest(req)
 					wins.sync()
@@ -588,14 +636,41 @@ func Main() {
 		cfg.SetRecentHook(setMenu)
 		host.setMenu = setMenu
 		setMenu()
+		a.startConfigWatch()
+		a.startThemeWatch()
+		ipcHandler := func(sessionID string, payload ipc.OpenPayload) error {
+			ipcReq := cli.FromIPCPayload(payload, "")
+			win.Update(func() {
+				routeIPCRequest(ipcRouteContext{
+					projects:    projects,
+					primary:     primary,
+					active:      active,
+					waitCoord:   waitCoord,
+					openProject: openProject,
+					syncWins:    wins.sync,
+				}, sessionID, ipcReq)
+			})
+			return nil
+		}
+		if newInstance && os.Getenv(ipc.EnvEndpoint) == "" {
+			a.startIsolatedIPCServer(ipcHandler)
+		} else {
+			a.startIPCServer(ipcHandler)
+		}
 		// A folder on the command line, else the welcome window, or the
 		// last folder when the user asked for it at launch.
 		a.showWelcome.Set(true) // until a folder opens
 		defer wins.sync()
 		req, fromCLI := cli.OpenRequest(os.Args[1:], "")
 		switch {
-		case fromCLI:
+		case fromCLI && req.Wait && req.IsEmpty():
+			// Cold-start --wait bootstrap: keep the window quiet until the CLI
+			// delivers its OpenPayload over the IPC endpoint.
+			a.showWelcome.Set(false)
+		case fromCLI && (req.Project != "" || req.Diff[0] != "" || req.Stdin || req.Merge[0] != "" || len(req.Targets) > 0 || req.AddFolder):
 			a.openRequest(req)
+		case fromCLI:
+			a.openCLIPath(req.Path)
 		case cfg.LastWorkspace != "" && cfg.ReopenLast:
 			if _, err := os.Stat(cfg.LastWorkspace); err != nil {
 				a.welcomeNote.Set("The last folder, " + cfg.LastWorkspace + ", is no longer there.")
@@ -612,11 +687,20 @@ func Main() {
 				a.showWelcome.Set(false)
 			}
 		}
+		a.runStartupReleaseLifecycle()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.wakaTime.configure("")
+		waitCoord.CompleteAll(0)
 		for _, p := range projects {
 			p.app.saveConfig()
+			p.app.stopGitAutoFetch()
+			if p.app.configWatchCancel != nil {
+				p.app.configWatchCancel()
+			}
+			if p.app.themeWatchCancel != nil {
+				p.app.themeWatchCancel()
+			}
 			if p.app.wsCancel != nil {
 				p.app.wsCancel()
 			}
@@ -639,11 +723,25 @@ func Main() {
 			if p.app.csharpLSP != nil {
 				p.app.csharpLSP.StopWait(2 * time.Second)
 			}
-			for _, server := range p.app.customLSPs {
-				server.StopWait(2 * time.Second)
+			for _, m := range p.app.customLSPs {
+				if m != nil {
+					m.StopWait(2 * time.Second)
+				}
 			}
+			p.app.closeLogs()
+		}
+		if srv := a.ipcServer; srv != nil {
+			srv.WaitFlushed(500 * time.Millisecond)
+			_ = srv.Close()
+		}
+		for _, p := range projects {
+			p.app.ipcServer = nil
 		}
 	})
+	if uiguard.EnabledFromEnv() {
+		unregUI := uiguard.RegisterUIThread()
+		defer unregUI()
+	}
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
@@ -715,6 +813,8 @@ func appMenu(a *App) *mygo.MenuItem {
 	return &mygo.MenuItem{Label: appName(), Submenu: []*mygo.MenuItem{
 		{Role: mygo.RoleAbout},
 		updater.MenuItem(),
+		{Label: "What's New…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openWhatsNewFromMenu() }},
+		{Label: "Copy Diagnostic Info", Click: func(*mygo.MenuItem, *mygo.Window) { a.copyDiagnosticSummary() }},
 		mygo.Separator(),
 		{Label: locales.MsgSettings(), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.host.OpenSettings() }},
 		mygo.Separator(),
@@ -735,3 +835,54 @@ const trafficLightSize = 14
 // settingsBarHeight is the settings window's title bar, as tall as
 // System Settings'.
 const settingsBarHeight = 52
+
+const ipcUnavailableNotice = "Single-instance CLI handoff is unavailable."
+
+var (
+	ipcEffectiveEndpoint = ipc.EffectiveEndpoint
+	ipcIsolatedEndpoint  = ipc.IsolatedEndpoint
+	ipcListen            = ipc.Listen
+)
+
+func (a *App) startIPCServer(handler ipc.Handler) {
+	ep, err := ipcEffectiveEndpoint()
+	if err != nil {
+		a.reportIPCError("endpoint", err)
+		return
+	}
+	a.startIPCServerAt(ep, handler)
+}
+
+func (a *App) startIsolatedIPCServer(handler ipc.Handler) {
+	ep, err := ipcIsolatedEndpoint()
+	if err != nil {
+		a.reportIPCError("endpoint", err)
+		return
+	}
+	a.startIPCServerAt(ep, handler)
+}
+
+func (a *App) startIPCServerAt(ep string, handler ipc.Handler) {
+	if ep == "" {
+		return
+	}
+	srv, err := ipcListen(ep, handler, ipc.WithErrorHandler(func(err error) {
+		a.post.Post(func() {
+			a.reportIPCError("accept", err)
+		})
+	}))
+	if err != nil {
+		a.reportIPCError("listen", err)
+		return
+	}
+	a.ipcServer = srv
+	a.ipcEndpoint = srv.Endpoint()
+	if a.waitCoord != nil {
+		a.waitCoord.SetServer(srv)
+	}
+}
+
+func (a *App) reportIPCError(stage string, err error) {
+	a.logf("ipc %s: %v", stage, err)
+	a.note(ipcUnavailableNotice)
+}

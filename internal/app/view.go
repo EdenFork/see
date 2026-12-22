@@ -34,6 +34,7 @@ func editorBindings() []editor.Binding {
 		none(ui.Shift, ui.KeyF8),
 		none(ui.Ctrl, ui.KeyG),
 		none(ui.Cmd, ui.KeyW),
+		none(ui.Cmd|ui.Shift, ui.KeyW),
 		none(ui.Cmd, ui.KeyS),
 		none(ui.Cmd|ui.Shift, ui.KeyS),
 		none(ui.Cmd, ui.KeyO),
@@ -106,6 +107,7 @@ func (a *App) view() {
 		a.logf("startup: first frame built %v after process start", time.Since(startTime).Round(time.Millisecond))
 	}
 	a.applyAppearance(c)
+	a.watchWindowHiddenMemoryReclaim(c)
 	a.feedbackView()
 	vibrant := c.Vibrancy()
 	c.Root().Style(s.Dynamic(func() s.Attr {
@@ -147,6 +149,7 @@ func (a *App) workspaceView(vibrant ui.Reader[bool]) {
 		a.syncExpandedDirWatches()
 	})
 	ui.OnFrame(func(ui.Frame) bool {
+		a.syncTrustBanner()
 		a.syncSymbolHighlights()
 		a.showCounterpartFeedback()
 		a.refreshOutline()
@@ -174,6 +177,11 @@ func (a *App) workspaceView(vibrant ui.Reader[bool]) {
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(a.observeQuickHelp).Children(func() {
 		a.toolbar(shown, vibrant)
+		ui.DynamicOn(a.trustBannerSignal().Get, func(show bool) {
+			if show && a.trustBannerShown() {
+				a.trustBanner()
+			}
+		})
 		ui.DynamicOn(a.confirm.Get, func(q *confirmation) {
 			if q != nil && q.inWindow {
 				a.banner(colors().WarnBg, q.message, q.actions)
@@ -191,7 +199,11 @@ func (a *App) workspaceView(vibrant ui.Reader[bool]) {
 	a.quickOpenPanel()
 	a.branchPickerPanel()
 	a.jumpToDatePanel()
-	a.codeActionMenu()
+	ui.DynamicOn(a.codeActionsSignal().Get, func(cs *codeActions) {
+		if cs != nil {
+			a.codeActionMenu(cs)
+		}
+	})
 	a.createTagDialog()
 	ui.DynamicOn(a.deleteConfirm.Get, func(q *confirmation) {
 		if q != nil && len(q.actions) > 0 {
@@ -296,10 +308,11 @@ func (a *App) deleteConfirmDialog(q *confirmation) {
 }
 
 // terminalFocused reports whether a terminal has the keyboard. The panel's
-// focus is read live: the click that moves the keyboard into a terminal
-// has not yet told the terminal.
+// focus is read live, both ways: a snapshot taken when the panel was built
+// goes stale when the keyboard leaves for the editor without a rebuild,
+// and would keep blocking the editor's keys while the terminal is open.
 func (a *App) terminalFocused() bool {
-	return a.term.open && (a.term.focused || a.term.panelOf.FocusWithin())
+	return a.term.open && a.term.panelOf.FocusWithin()
 }
 
 // shortcuts registers the app's keys wherever the focus is. While a
@@ -342,6 +355,9 @@ func (a *App) shortcuts() {
 	on(ui.Ctrl|ui.Cmd, ui.KeyRight, notInTerminal(a.goForward))
 	on(0, ui.KeyBack, notInTerminal(a.goBack))
 	on(0, ui.KeyForward, notInTerminal(a.goForward))
+	if mods, key, ok := windowCloseShortcut(runtime.GOOS); ok {
+		on(mods, key, notInTerminal(func() { a.host.CloseWindow() }))
+	}
 	if runtime.GOOS == "darwin" {
 		on(ui.Cmd|ui.Shift, ui.KeyBracketRight, notInTerminal(func() { a.cycleTab(1) }))
 		on(ui.Cmd|ui.Shift, ui.KeyBracketLeft, notInTerminal(func() { a.cycleTab(-1) }))
@@ -359,15 +375,20 @@ func (a *App) shortcuts() {
 	}))
 	on(0, ui.KeyEscape, a.escape)
 	for _, cmd := range commands() {
-		key := [2]int{int(cmd.shortcutMods), int(cmd.shortcutKey)}
-		if cmd.shortcutKey == 0 || taken[key] {
+		_, _, sMods, sKey := a.commandShortcut(cmd)
+		key := [2]int{int(sMods), int(sKey)}
+		if sKey == 0 || taken[key] {
 			continue
 		}
 		taken[key] = true
-		shellKey := (cmd.shortcutMods&ui.Ctrl != 0 && cmd.shortcutKey != ui.KeyBackquote) || cmd.shortcutKey == ui.KeyW
-		ui.Shortcut(cmd.shortcutMods, cmd.shortcutKey, func() {
+		cmd := cmd
+		shellKey := (sMods&ui.Ctrl != 0 && sKey != ui.KeyBackquote) || sKey == ui.KeyW
+		ui.Shortcut(sMods, sKey, func() {
+			if !a.commandModuleEnabled(cmd.id) {
+				return
+			}
 			switch inTerm := a.terminalFocused(); {
-			case inTerm && cmd.shortcutKey == ui.KeyD && cmd.shortcutMods == ui.Cmd:
+			case inTerm && sKey == ui.KeyD && sMods == ui.Cmd:
 				a.splitTerminal(false)
 			case inTerm && shellKey:
 			default:
@@ -375,6 +396,16 @@ func (a *App) shortcuts() {
 			}
 		})
 	}
+}
+
+// windowCloseShortcut is the workspace window's close chord, as Visual
+// Studio Code's: Cmd+Shift+W on macOS. Elsewhere Ctrl+Shift+W is already
+// the File menu's Close Folder accelerator.
+func windowCloseShortcut(goos string) (ui.Modifiers, ui.Key, bool) {
+	if goos == "darwin" {
+		return ui.Super | ui.Shift, ui.KeyW, true
+	}
+	return 0, 0, false
 }
 
 // escape closes what is over the editor, the innermost first: the symbol
@@ -402,14 +433,17 @@ func (a *App) escape() {
 	pendingScopeRequest := a.scopeCancel != nil
 	hasChoices := a.choices != nil
 	hasPeek := a.git.peek != nil
-	a.codeActions = nil
+	a.setCodeActions(nil)
 	a.dismissSignature()
 	if a.rename != nil {
 		a.cancelRename()
 	}
 	a.cancelScopeEditRequest()
-	a.choices = nil
-	a.peek = nil
+	if a.navCancel != nil || a.navTimer != nil {
+		a.cancelNav()
+	}
+	a.setChoices(nil)
+	a.setPeek(nil)
 	if !a.quick.open.Peek() {
 		a.setGitPeek(nil)
 	}

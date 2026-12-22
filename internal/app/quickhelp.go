@@ -57,8 +57,12 @@ type rightSidebarState struct {
 	hasPending bool
 	timer      *time.Timer
 	scroll     *ui.ScrollState
-	// fileScroll and history are the other pages' state.
+	// fileScroll and history are the other pages' state; fileRev
+	// remakes the File and History pages as the inspected file changes,
+	// and inspected is the file those pages showed.
 	fileScroll *ui.ScrollState
+	fileRev    *ui.Signal[uint64]
+	inspected  string
 	history    inspectorFileHistory
 }
 
@@ -229,7 +233,7 @@ func (a *App) requestInspector(sub inspectorSubject) {
 	in.loading = true
 	ctx, cancel := context.WithTimeout(a.wsCtx, 10*time.Second)
 	in.cancel = cancel
-	go func() {
+	a.safeGo("app/quickhelp/requestInspector", func() {
 		defer cancel()
 		client, err := m.Get(ctx)
 		if err == nil {
@@ -274,7 +278,7 @@ func (a *App) requestInspector(sub inspectorSubject) {
 				in.scroll.ScrollTo(0, 0)
 			}
 		})
-	}()
+	})
 }
 
 // pinInspector holds the shown symbol against the caret's moves, or lets
@@ -286,6 +290,28 @@ func (a *App) pinInspector() {
 	if !in.pinned {
 		in.hasSubject = false
 	}
+}
+
+// resetInspectorForTrustChange clears cached subject state and bumps contentRev
+// when workspace trust is granted or revoked so Quick Help re-evaluates
+// immediately without waiting for the caret to move to a different word.
+func (a *App) resetInspectorForTrustChange() {
+	in := &a.rightSidebar
+	in.hasPending = false
+	if in.timer != nil {
+		in.timer.Stop()
+		in.timer = nil
+	}
+	if in.cancel != nil {
+		in.cancel()
+		in.cancel = nil
+	}
+	in.seq++
+	in.hasSubject = false
+	in.hasResult = false
+	in.loading = false
+	in.err = nil
+	bumpGitView(in.contentRev)
 }
 
 // refreshInspector re-asks about the pinned or current symbol.
@@ -313,6 +339,7 @@ func (a *App) rightSidebarView() {
 	}
 	ui.OnFrame(func(ui.Frame) bool {
 		a.followInspector()
+		a.syncInspectorFilePage()
 		return true
 	})
 	pane := ui.Column().Style(
@@ -324,7 +351,7 @@ func (a *App) rightSidebarView() {
 	)
 	over := ui.NewSignal(false)
 	pane.OnDragOver(func(_ *navigatorDrag, in bool) { over.Set(in) })
-	pane.OnDrop(func(drag *navigatorDrag, _ ui.Point) { a.queueNavigatorDrop(drag.navigator) })
+	pane.OnDrop(func(drag *navigatorDrag, _ ui.Point) { a.queueNavigatorDrop(drag) })
 	pane.Children(func() {
 		ui.DynamicOn(func() int {
 			a.rightSidebarLayoutRev.Get()
@@ -448,7 +475,7 @@ func (a *App) inspectorBody() {
 			ui.Text(a.trustBannerLead()).Style(style.FontSize(12), style.FontWeight(600), style.Width(style.Fill))
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				ui.Button(a.trustButtonLabel()).OnClick(a.trust)
-				ui.Button(locales.NotNow()).OnClick(func() { a.trustAsk, a.afterTrust = false, nil; a.trustDismissed = true })
+				ui.Button(locales.NotNow()).OnClick(a.dismissTrust)
 			})
 		})
 	case !in.hasSubject:

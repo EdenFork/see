@@ -41,7 +41,7 @@ func (a *App) requestTrash(path string) {
 			}
 			a.deleteConfirm.Set(nil)
 			gen, trash, post := a.gen, a.host.TrashItem, a.post.Post
-			go func() {
+			a.safeGo("app/file_actions/requestTrash", func() {
 				err := trash(path)
 				post(func() {
 					if a.gen != gen {
@@ -57,7 +57,7 @@ func (a *App) requestTrash(path string) {
 					a.quick.files, a.quick.err = nil, nil
 					a.filter.forQuery = ""
 				})
-			}()
+			})
 		}},
 		{locales.Cancel(), func() {
 			if a.deleteConfirm.Get() == q {
@@ -151,7 +151,7 @@ func (a *App) submitEntry(q *entryPrompt) {
 	}
 	gen, post := a.gen, a.post.Post
 	a.createEntry = nil
-	go func() {
+	a.safeGo("app/file_actions/submitEntry", func() {
 		var err error
 		err = os.MkdirAll(filepath.Dir(path), 0755)
 		if err == nil && q.folder {
@@ -186,7 +186,7 @@ func (a *App) submitEntry(q *entryPrompt) {
 				a.userOpen(path)
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) openDropped(g *group, zone side, paths []string) {
@@ -271,7 +271,7 @@ func (a *App) moveInto(dir, src string) {
 		return
 	}
 	gen, post := a.gen, a.post.Post
-	go func() {
+	a.safeGo("app/file_actions/moveInto", func() {
 		err := moveEntry(src, dst)
 		post(func() {
 			if a.gen != gen {
@@ -283,7 +283,7 @@ func (a *App) moveInto(dir, src string) {
 			}
 			a.renamed(src, dst)
 		})
-	}()
+	})
 }
 
 func moveEntry(src, dst string) error {
@@ -314,7 +314,7 @@ func moveEntry(src, dst string) error {
 
 func (a *App) copyInto(dir string, paths []string) {
 	gen, post := a.gen, a.post.Post
-	go func() {
+	a.safeGo("app/file_actions/copyInto", func() {
 		var failures []string
 		for _, src := range paths {
 			dst := filepath.Join(dir, filepath.Base(filepath.Clean(src)))
@@ -334,7 +334,7 @@ func (a *App) copyInto(dir string, paths []string) {
 				a.fail(locales.MsgCouldNotCopy() + strings.Join(failures, "; "))
 			}
 		})
-	}()
+	})
 }
 
 func copyEntry(src, dst string) error {
@@ -395,4 +395,37 @@ func copyEntry(src, dst string) error {
 		_ = os.Remove(dst)
 	}
 	return err
+}
+
+func (a *App) treeDropCopyMode() bool {
+	if c := ui.Current(); c != nil {
+		return c.Modifiers()&ui.Alt != 0
+	}
+	if a.ctx != nil {
+		return a.ctx.Modifiers()&ui.Alt != 0
+	}
+	return false
+}
+
+func (a *App) attachTreeFolderDrop(row ui.Element, dir string) {
+	nativeOver, localOver := ui.NewSignal(false), ui.NewSignal(false)
+	row.OnFileDrop(func(paths []string) { a.copyInto(dir, paths) })
+	row.OnDrop(func(v *tabDrag, _ ui.Point) {
+		if a.canDropIntoTreeDir(v, dir) {
+			copyMode := a.treeDropCopyMode()
+			a.queueDropAction(func() {
+				a.requestTreeDrop(v.path, dir, copyMode)
+			})
+		}
+	})
+	row.OnDragOver(func(v *tabDrag, over bool) {
+		localOver.Set(over && a.canDropIntoTreeDir(v, dir))
+	})
+	row.OnFileDragOver(nativeOver.Set)
+	row.Style(s.Dynamic(func() s.Attr {
+		if nativeOver.Get() || localOver.Get() {
+			return s.Background(colors().DropZone)
+		}
+		return s.Of()
+	}))
 }

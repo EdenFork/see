@@ -47,7 +47,6 @@ func (a *App) terminalPanelLegacy() {
 		})
 		a.legacyTermList()
 	})
-	tp.focused = tp.view == panelTerminal && panel.FocusWithin()
 }
 
 // legacyTermNodeView lays out the current split tree without the
@@ -60,25 +59,7 @@ func (a *App) legacyTermNodeView(tab *termTab, n *termNode) {
 		a.legacyTermPaneView(tab, n.pane)
 		return
 	}
-	var box ui.Element
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if n.vertical {
-		box = ui.Column()
-	} else {
-		box = ui.Row()
-	}
-	box.Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
-	bounds := box.Bounds()
-	box.Children(func() {
-		share := min(max(n.ratio, 10), 90) / 100
-		// TODO(mygo 1.0): .Grow(share) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Grow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		first := ui.Box().Style(s.Grow(share), s.Basis(0), s.MinWidth(0), s.MinHeight(0))
-		first.Children(func() { a.legacyTermNodeView(tab, n.first) })
-		a.termDivider(n, bounds)
-		// TODO(mygo 1.0): .Grow(1 - share) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Grow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		second := ui.Box().Style(s.Grow(1-share), s.Basis(0), s.MinWidth(0), s.MinHeight(0))
-		second.Children(func() { a.legacyTermNodeView(tab, n.second) })
-	})
+	a.termSplitView(n, func(child *termNode) { a.legacyTermNodeView(tab, child) })
 }
 
 func (a *App) legacyTermPaneView(tab *termTab, p *termPane) {
@@ -125,13 +106,14 @@ func (a *App) legacyTermList() {
 				b.OnClick(fn)
 			}
 			compact(maxIcon, maxTip, maxTip, func() {
-				tp.setLayout(tp.open, !tp.maximized, tp.view)
 				if tp.view == panelTerminal && tp.active != nil {
-					tp.focusReq = tp.active.active
+					target := tp.active.active
 					if tp.active.zoom != nil {
-						tp.focusReq = tp.active.zoom
+						target = tp.active.zoom
 					}
+					tp.requestFocus(target)
 				}
+				tp.setLayout(tp.open, !tp.maximized, tp.view)
 			})
 			compact(icons.Close, locales.MsgHideThePanel(), locales.MsgHideThePanel()+" ("+keyLabel("Cmd+Shift+", "Y")+")", func() {
 				tp.setLayout(false, false, tp.view)
@@ -196,8 +178,8 @@ func (a *App) legacyTermPaneRow(i, j int, tab *termTab, p *termPane, nested bool
 		tp.active = tab
 		tab.active = p
 		tab.zoom = nil
+		tp.requestFocus(p)
 		tp.setLayout(tp.open, tp.maximized, panelTerminal)
-		tp.focus, tp.focusReq = p, p
 	})
 	row.Children(func() {
 		if nested {
@@ -226,7 +208,6 @@ func (a *App) legacyTermPaneRow(i, j int, tab *termTab, p *termPane, nested bool
 			split.Children(func() { symbolIcon(icons.SplitH, 16, colors().Muted) })
 			split.OnClick(func() {
 				tp.active, tab.active = tab, p
-				tp.setLayout(tp.open, tp.maximized, panelTerminal)
 				a.splitTerminal(false)
 			})
 			cl := ui.ButtonBase().Label(fmt.Sprintf(locales.MsgCloseTerminalDD(), i+1, j+1)).Tooltip(fmt.Sprintf(locales.MsgCloseTerminalDD(), i+1, j+1)).Style(s.Width(20), s.Height(20), s.Radius(3), s.Align(s.Center), s.Justify(s.Center)).KeepFocus()

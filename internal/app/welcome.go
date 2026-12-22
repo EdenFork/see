@@ -93,8 +93,10 @@ func (a *App) welcomeIntro() {
 					a.welcomeAction(icons.WelcomeDocument, locales.MsgNewFile2(), welcomeText("welcomeNewFileDetail"), shortcutLabel("N"), a.newFile)
 					a.welcomeAction(icons.WelcomeOpen, locales.MsgOpenFile2(), welcomeText("welcomeOpenFileDetail"), "", a.openFileDialog)
 					a.welcomeAction(icons.WelcomeOpen, locales.MsgOpenFolder2(), welcomeText("welcomeOpenFolderDetail"), shortcutLabel("O"), a.openFolderDialog)
-					a.welcomeAction(icons.WelcomeClone, welcomeText("welcomeCloneRepository"), welcomeText("welcomeCloneDetail"), "", a.clone.show)
-					ui.DynamicOn(func() string { a.workspace.Get(); return a.lastFolder() }, func(last string) {
+					if a.cfg == nil || (a.cfg.Modules.GitEnabled() && a.cfg.Modules.RemoteEnabled()) {
+						a.welcomeAction(icons.WelcomeClone, welcomeText("welcomeCloneRepository"), welcomeText("welcomeCloneDetail"), "", a.clone.show)
+					}
+					ui.DynamicOn(func() string { a.workspace.Get(); a.recentRev.Get(); return a.lastFolder() }, func(last string) {
 						if last != "" {
 							a.welcomeAction(icons.WelcomeReopen, welcomeText("welcomeReopenRecent"), filepath.Base(last)+" — "+tildePath(last), "", func() { a.openRecent(last) })
 						}
@@ -151,6 +153,7 @@ func (a *App) welcomeRecent() {
 		ui.Box().Style(s.Height(func() float32 { return max(bar.Get().Bottom-10, 0) })).Hidden(func() bool { return bar.Get().Right <= 0 })
 		ui.Dynamic(func() {
 			a.workspace.Get()
+			a.recentRev.Get()
 			edited.Get()
 			recent := a.cfg.Recent
 			if len(recent) == 0 {
@@ -261,7 +264,7 @@ func (a *App) clonePanel() {
 // pickCloneDir asks for the folder to clone into, off the UI thread.
 func (a *App) pickCloneDir() {
 	pick := a.host.PickFolder
-	go func() {
+	a.safeGo("app/welcome/pickCloneDir", func() {
 		p, err := pick()
 		a.post.Post(func() {
 			switch {
@@ -271,7 +274,7 @@ func (a *App) pickCloneDir() {
 				a.clone.dir.Set(p)
 			}
 		})
-	}()
+	})
 }
 
 // cloneDirSuggestion is where a clone of url would go: the repository's
@@ -318,7 +321,7 @@ func (a *App) cloneRepository() {
 	q.cloning.Set(true)
 	q.err.Set("")
 	post := a.post.Post
-	go func() {
+	a.safeGo("app/welcome/cloneRepository", func() {
 		target := filepath.Join(dir, cloneRepoName(url))
 		err := gitClone(url, target)
 		post(func() {
@@ -330,7 +333,7 @@ func (a *App) cloneRepository() {
 			q.open.Set(false)
 			a.openProject(target)
 		})
-	}()
+	})
 }
 
 // gitClone clones url into target. Unlike git.Command a clone may run for
@@ -344,7 +347,7 @@ var gitClone = func(url, target string) error {
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

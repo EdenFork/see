@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"see/internal/atomicfile"
+	"see/internal/datadir"
 )
 
 // writeBackupFile publishes the backup copy of a corrupted original.
@@ -36,84 +38,91 @@ type Config struct {
 
 	HideWhitespaceChanges bool `json:"hideWhitespaceChanges,omitempty"`
 
-	LastWorkspace        string               `json:"lastWorkspace,omitempty"`
-	Recent               []string             `json:"recentWorkspaces,omitempty"`    // newest first
-	ReopenLast           bool                 `json:"reopenLastWorkspace,omitempty"` // else the welcome window shows at launch
-	SidebarWidth         float32              `json:"sidebarWidth,omitempty"`
-	Appearance           string               `json:"appearance,omitempty"`         // "light", "dark", or "" for the system's
-	Language             string               `json:"language,omitempty"`           // "system", or a language tag
-	Trusted              []string             `json:"trustedWorkspaces,omitempty"`
-	FontFamily           string               `json:"editorFontFamily,omitempty"`
-	TermFontFallback     string               `json:"terminalFontFallback,omitempty"`
-	TermFontFamily       string               `json:"terminalFontFamily,omitempty"`
-	ExternalTerminal     string               `json:"externalTerminal,omitempty"`
-	ExternalTerminalPath string               `json:"externalTerminalPath,omitempty"`
-	TermFontWeight       int                  `json:"terminalFontWeight,omitempty"`
-	TermLineHeight       float64              `json:"terminalLineHeight,omitempty"`
-	TermThicken          bool                 `json:"terminalFontSmoothing,omitempty"`
-	TermNoLigatures      bool                 `json:"terminalNoLigatures,omitempty"`
-	TermFontFeatures     []string             `json:"terminalFontFeatures,omitempty"`
-	TermCursor           string               `json:"terminalCursor,omitempty"` // "block", "bar", "underline"
-	TermCursorNoBlink    bool                 `json:"terminalCursorNoBlink,omitempty"`
-	TermOptionAsAlt      bool                 `json:"terminalOptionAsAlt,omitempty"`
-	TermRightClick       string               `json:"terminalRightClick,omitempty"` // "menu", "paste", "copyOrPaste"
-	TermClipboard        string               `json:"terminalClipboard,omitempty"`  // "ask", "allow", "deny"
-	TermScrollPrecision  float64              `json:"terminalScrollPrecision,omitempty"`
-	TermScrollDiscrete   float64              `json:"terminalScrollDiscrete,omitempty"`
-	TermMinContrast      float64              `json:"terminalMinContrast,omitempty"`
-	TermDimUnfocused     bool                 `json:"terminalDimUnfocused,omitempty"`
-	TermScrollback       int                  `json:"terminalScrollback,omitempty"`
-	TermEnv              []string             `json:"terminalEnv,omitempty"`
-	TermShell            string               `json:"terminalShell,omitempty"`
-	EditorFontWeight     int                  `json:"editorFontWeight,omitempty"`
-	EditorLineHeight     float64              `json:"editorLineHeight,omitempty"`
-	EditorNoLigatures    bool                 `json:"editorNoLigatures,omitempty"`
-	EditorFontFeatures   []string             `json:"editorFontFeatures,omitempty"`
-	EditorThicken        bool                 `json:"editorFontThicken,omitempty"`
-	FontSize             float64              `json:"editorFontSize,omitempty"`    // 13 when 0
-	LineNumbers          int                  `json:"editorLineNumbers,omitempty"` // 0 on, 1 relative, 2 off
-	SoftWrap             bool                 `json:"editorSoftWrap,omitempty"`
-	SoftWrapByLanguage   map[string]bool      `json:"editorSoftWrapByLanguage,omitempty"`
-	EditorShowPageGuide  bool                 `json:"editorShowPageGuide,omitempty"`
-	EditorPageGuide      int                  `json:"editorPageGuideColumn,omitempty"`
-	HideDocComments      bool                 `json:"hideDocComments,omitempty"`
-	ShowInvisibles       bool                 `json:"editorShowInvisibles,omitempty"`
-	EditorFoldImports    bool                 `json:"editorFoldImports,omitempty"`
-	ParameterHelp        string               `json:"parameterHelp,omitempty"` // "trigger" (default), "always", "off"
-	HideInlineBlame      bool                 `json:"hideInlineGitBlame,omitempty"`
-	HideTypeHints        bool                 `json:"hideTypeHints,omitempty"`
-	HideSymbolHighlights bool                 `json:"hideSymbolHighlights,omitempty"`
-	HideMinimap          bool                 `json:"hideEditorMinimap,omitempty"`
-	HideReadingPin       bool                 `json:"hideReadingPositionPin,omitempty"`
-	DiffUnified          bool                 `json:"diffUnified,omitempty"`       // diffs inline rather than side by side
-	DiffLayout           string               `json:"diffLayout,omitempty"`        // "auto", "unified", "split"
-	DiffShowUnchanged    bool                 `json:"diffShowUnchanged,omitempty"` // unchanged lines shown rather than folded
-	GitStatus            bool                 `json:"gitStatus,omitempty"`
-	GitAutoDiscover      bool                 `json:"gitAutoDiscover,omitempty"`
-	GitAutoFetch         *bool                `json:"gitAutoFetch,omitempty"` // nil uses the default, on
-	HiddenNames          string               `json:"hiddenNames"`
-	HiddenNamePattern    string               `json:"hiddenNamePattern,omitempty"`
-	FileNesting          string               `json:"fileNesting,omitempty"` // "", "related", "full" or "off"; see filenesting.Mode
-	FileNestingExpand    *bool                `json:"fileNestingExpand,omitempty"` // nil uses the default, on
-	ConfirmClose         bool                 `json:"confirmClose,omitempty"`
-	KeepAwake            string               `json:"keepAwake,omitempty"`
-	AppIcon              string               `json:"appIcon,omitempty"`
-	NotifyWaiting        bool                 `json:"notifyWaiting,omitempty"`
-	NotifyDone           bool                 `json:"notifyDone,omitempty"`
-	NotifyFailed         bool                 `json:"notifyFailed,omitempty"`
-	NotifySound          bool                 `json:"notifySound,omitempty"`
-	DockBadge            bool                 `json:"dockBadge,omitempty"`
-	BounceDock           bool                 `json:"bounceDock,omitempty"`
-	RemoteControl        bool                 `json:"remoteControl,omitempty"`
+	LastWorkspace        string          `json:"lastWorkspace,omitempty"`
+	Recent               []string        `json:"recentWorkspaces,omitempty"`    // newest first
+	ReopenLast           bool            `json:"reopenLastWorkspace,omitempty"` // else the welcome window shows at launch
+	SidebarWidth         float32         `json:"sidebarWidth,omitempty"`
+	Appearance           string          `json:"appearance,omitempty"`         // "light", "dark", or "" for the system's
+	ColorTheme           string          `json:"colorTheme,omitempty"`         // user JSON theme ID/name, or "" for built-in
+	Language             string          `json:"language,omitempty"`           // "system", or a language tag
+	KeymapPreset         string          `json:"keymapPreset,omitempty"`       // "", "default", "vscode", "xcode", "sublime"
+	TermAppearance       string          `json:"terminalAppearance,omitempty"` // "", "follow", "light", "dark"
+	Modules              ModulesConfig   `json:"modules,omitempty"`
+	Trusted              []string        `json:"trustedWorkspaces,omitempty"`
+	FontFamily           string          `json:"editorFontFamily,omitempty"`
+	TermFontFallback     string          `json:"terminalFontFallback,omitempty"`
+	TermFontFamily       string          `json:"terminalFontFamily,omitempty"`
+	ExternalTerminal     string          `json:"externalTerminal,omitempty"`
+	ExternalTerminalPath string          `json:"externalTerminalPath,omitempty"`
+	TermFontWeight       int             `json:"terminalFontWeight,omitempty"`
+	TermLineHeight       float64         `json:"terminalLineHeight,omitempty"`
+	TermThicken          bool            `json:"terminalFontSmoothing,omitempty"`
+	TermNoLigatures      bool            `json:"terminalNoLigatures,omitempty"`
+	TermFontFeatures     []string        `json:"terminalFontFeatures,omitempty"`
+	TermCursor           string          `json:"terminalCursor,omitempty"` // "block", "bar", "underline"
+	TermCursorNoBlink    bool            `json:"terminalCursorNoBlink,omitempty"`
+	TermOptionAsAlt      bool            `json:"terminalOptionAsAlt,omitempty"`
+	TermRightClick       string          `json:"terminalRightClick,omitempty"` // "menu", "paste", "copyOrPaste"
+	TermClipboard        string          `json:"terminalClipboard,omitempty"`  // "ask", "allow", "deny"
+	TermScrollPrecision  float64         `json:"terminalScrollPrecision,omitempty"`
+	TermScrollDiscrete   float64         `json:"terminalScrollDiscrete,omitempty"`
+	TermMinContrast      float64         `json:"terminalMinContrast,omitempty"`
+	TermDimUnfocused     bool            `json:"terminalDimUnfocused,omitempty"`
+	TermScrollback       int             `json:"terminalScrollback,omitempty"`
+	TermEnv              []string        `json:"terminalEnv,omitempty"`
+	TermShell            string          `json:"terminalShell,omitempty"`
+	EditorFontWeight     int             `json:"editorFontWeight,omitempty"`
+	EditorLineHeight     float64         `json:"editorLineHeight,omitempty"`
+	EditorNoLigatures    bool            `json:"editorNoLigatures,omitempty"`
+	EditorFontFeatures   []string        `json:"editorFontFeatures,omitempty"`
+	EditorThicken        bool            `json:"editorFontThicken,omitempty"`
+	FontSize             float64         `json:"editorFontSize,omitempty"`    // 13 when 0
+	LineNumbers          int             `json:"editorLineNumbers,omitempty"` // 0 on, 1 relative, 2 off
+	SoftWrap             bool            `json:"editorSoftWrap,omitempty"`
+	SoftWrapByLanguage   map[string]bool `json:"editorSoftWrapByLanguage,omitempty"`
+	EditorShowPageGuide  bool            `json:"editorShowPageGuide,omitempty"`
+	EditorPageGuide      int             `json:"editorPageGuideColumn,omitempty"`
+	HideDocComments      bool            `json:"hideDocComments,omitempty"`
+	ShowInvisibles       bool            `json:"editorShowInvisibles,omitempty"`
+	EditorFoldImports    bool            `json:"editorFoldImports,omitempty"`
+	ParameterHelp        string          `json:"parameterHelp,omitempty"` // "trigger" (default), "always", "off"
+	HideInlineBlame      bool            `json:"hideInlineGitBlame,omitempty"`
+	HideTypeHints        bool            `json:"hideTypeHints,omitempty"`
+	HideSymbolHighlights bool            `json:"hideSymbolHighlights,omitempty"`
+	HideMinimap          bool            `json:"hideEditorMinimap,omitempty"`
+	HideReadingPin       bool            `json:"hideReadingPositionPin,omitempty"`
+	FormatOnSave         bool            `json:"formatOnSave,omitempty"`
+	DiffUnified          bool            `json:"diffUnified,omitempty"`       // diffs inline rather than side by side
+	DiffLayout           string          `json:"diffLayout,omitempty"`        // "auto", "unified", "split"
+	DiffShowUnchanged    bool            `json:"diffShowUnchanged,omitempty"` // unchanged lines shown rather than folded
+	GitStatus            bool            `json:"gitStatus,omitempty"`
+	GitAutoDiscover      bool            `json:"gitAutoDiscover,omitempty"`
+	GitAutoFetch         *bool           `json:"gitAutoFetch,omitempty"` // nil uses the default, on
+	HiddenNames          string          `json:"hiddenNames"`
+	HiddenNamePattern    string          `json:"hiddenNamePattern,omitempty"`
+	FileNesting          string          `json:"fileNesting,omitempty"`       // "", "related", "full" or "off"; see filenesting.Mode
+	FileNestingExpand    *bool           `json:"fileNestingExpand,omitempty"` // nil uses the default, on
+	ConfirmClose         bool            `json:"confirmClose,omitempty"`
+	KeepAwake            string          `json:"keepAwake,omitempty"`
+	AppIcon              string          `json:"appIcon,omitempty"`
+	NotifyWaiting        bool            `json:"notifyWaiting,omitempty"`
+	NotifyDone           bool            `json:"notifyDone,omitempty"`
+	NotifyFailed         bool            `json:"notifyFailed,omitempty"`
+	NotifySound          bool            `json:"notifySound,omitempty"`
+	DockBadge            bool            `json:"dockBadge,omitempty"`
+	BounceDock           bool            `json:"bounceDock,omitempty"`
+	RemoteControl        bool            `json:"remoteControl,omitempty"`
 	// HideDevPane hides the Dev pane a build made with the dev tag shows
 	// by default; a build without the tag has neither the pane nor this
 	// switch.
-	HideDevPane          bool                 `json:"hideDevPane,omitempty"`
-	Shortcuts            map[string]string    `json:"shortcuts,omitempty"`
-	PanelPct             float64              `json:"panelPercent,omitempty"`     // the editors' share over the bottom panel
-	TermFontSize         float64              `json:"terminalFontSize,omitempty"` // 12 when 0
-	TermCopyOnSelect     bool                 `json:"terminalCopyOnSelect,omitempty"`
-	Workspaces           map[string]Workspace `json:"workspaceSessions,omitempty"`
+	HideDevPane      bool                 `json:"hideDevPane,omitempty"`
+	Shortcuts        map[string]string    `json:"shortcuts,omitempty"`
+	ModalEnabled     bool                 `json:"modalEnabled,omitempty"`
+	ModalCtrlPolicy  map[string]string    `json:"modalCtrlPolicy,omitempty"`
+	PanelPct         float64              `json:"panelPercent,omitempty"`     // the editors' share over the bottom panel
+	TermFontSize     float64              `json:"terminalFontSize,omitempty"` // 12 when 0
+	TermCopyOnSelect bool                 `json:"terminalCopyOnSelect,omitempty"`
+	Workspaces       map[string]Workspace `json:"workspaceSessions,omitempty"`
 
 	SavedFindQueries map[string][]SavedFindQuery `json:"savedFindQueries,omitempty"`
 
@@ -126,8 +135,9 @@ type Config struct {
 	// wires in code, given by hand in the configuration file.
 	LSP []LSPConfig `json:"lsp,omitempty"`
 
-	path     string // where it is saved; "" saves nowhere, as in tests
-	onRecent func() // called when the recent folders change
+	path        string   // where it is saved; "" saves nowhere, as in tests
+	onRecent    func()   // called when the recent folders change
+	recentHooks []func() // additional listeners, such as a window's welcome list
 
 	// extras holds what the in-memory state cannot represent: keys this
 	// build does not know, and values that do not fit their key's type.
@@ -138,8 +148,10 @@ type Config struct {
 	// default instead of surviving. Values that fit their type
 	// but fail validation are not preserved — they are representable, and
 	// the in-memory truth is authoritative for them; see MarshalJSON.
-	extras map[string]json.RawMessage
-	issues []Issue
+	extras      map[string]json.RawMessage
+	issues      []Issue
+	diagnostics []Issue
+	state       *State
 	// stableKeys records every key the file declared, for beta-feature
 	// graduation: a stable setting the user wrote explicitly outranks the
 	// beta value it would graduate from.
@@ -163,6 +175,7 @@ type SavedFindQuery struct {
 	Regexp        bool   `json:"regexp,omitempty"`
 	Include       string `json:"include,omitempty"`
 	Exclude       string `json:"exclude,omitempty"`
+	Replacement   string `json:"replacement,omitempty"`
 }
 
 // LSPConfig describes one configured language server: what it is called,
@@ -204,13 +217,41 @@ type LSPConfig struct {
 	InitializationOptions any `json:"initializationOptions,omitempty"`
 }
 
+// ModulesConfig enables or disables heavyweight optional subsystems at runtime.
+// Nil fields inherit the subsystem's default.
+type ModulesConfig struct {
+	Git        *bool `json:"git,omitempty"`
+	Terminal   *bool `json:"terminal,omitempty"`
+	Remote     *bool `json:"remote,omitempty"`
+	LSP        *bool `json:"lsp,omitempty"`
+	Extensions *bool `json:"extensions,omitempty"`
+}
+
+func (m ModulesConfig) GitEnabled() bool        { return m.Git == nil || *m.Git }
+func (m ModulesConfig) TerminalEnabled() bool   { return m.Terminal == nil || *m.Terminal }
+func (m ModulesConfig) RemoteEnabled() bool     { return m.Remote == nil || *m.Remote }
+func (m ModulesConfig) LSPEnabled() bool        { return m.LSP == nil || *m.LSP }
+func (m ModulesConfig) ExtensionsEnabled() bool { return m.Extensions == nil || *m.Extensions }
+
+// DefaultTermMinContrast is the default WCAG AA minimum contrast ratio for terminal text.
+const DefaultTermMinContrast = 4.5
+
+// EffectiveTermMinContrast returns the terminal minimum contrast ratio,
+// defaulting to WCAG AA (4.5) unless explicitly overridden.
+func (c *Config) EffectiveTermMinContrast() float64 {
+	if c.TermMinContrast >= 1 && c.TermMinContrast <= 21 {
+		return c.TermMinContrast
+	}
+	return DefaultTermMinContrast
+}
+
 // Path is where the configuration lives.
 func Path() string {
-	dir, err := os.UserConfigDir()
+	r, err := datadir.Resolve()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "See", "config.json")
+	return r.ConfigFile()
 }
 
 // CurrentVersion is the configuration schema version this build writes.
@@ -230,23 +271,46 @@ const CurrentVersion = 1
 func Load(p string) *Config {
 	c := &Config{path: p, HiddenNames: ".DS_Store"}
 	if p == "" {
+		c.ensureState()
 		return c
 	}
+	var legacyState bool
 	data, err := os.ReadFile(p)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			c.issues = append(c.issues, Issue{Kind: IssueReadFailed, Detail: err.Error()})
+			c.issues = append(c.issues, Issue{Kind: IssueReadFailed, File: p, Detail: RedactConfigText(err.Error())})
 		}
-		return c
+	} else {
+		var betaChanged bool
+		betaChanged, legacyState = c.decodeWithMigration(data)
+		if migrated := c.migrateBeta(); migrated || betaChanged {
+			legacyState = true // trigger rewrite of cleaned config
+		}
 	}
-	betaChanged := c.decode(data)
-	// Beta configuration converges on the current lifecycle registry —
-	// active entries schema-pruned, graduated ones moved into stable
-	// settings, retired ones dropped — and the rewrite reaches the file at
-	// load time, so the migration is not contingent on the user ever
-	// opening settings. The save honors the same overwrite gate as every
-	// other; a failure logs and leaves the file for the next launch.
-	if migrated := c.migrateBeta(); migrated || betaChanged {
+
+	st, stErr := LoadState(StatePath(p))
+	if stErr != nil {
+		log.Printf("loading state: %v", stErr)
+	}
+	if st != nil {
+		// Merge legacy config state if state.json didn't have it yet.
+		if st.LastWorkspace == "" && c.LastWorkspace != "" {
+			st.LastWorkspace = c.LastWorkspace
+		}
+		if len(st.Recent) == 0 && len(c.Recent) > 0 {
+			st.Recent = c.Recent
+		}
+		if len(st.Trusted) == 0 && len(c.Trusted) > 0 {
+			st.Trusted = c.Trusted
+		}
+		if len(st.Workspaces) == 0 && len(c.Workspaces) > 0 {
+			st.Workspaces = c.Workspaces
+		}
+		c.state = st
+		c.syncFromState()
+	}
+
+	if legacyState {
 		if err := c.Save(); err != nil {
 			log.Printf("saving migrated settings: %v", err)
 		}
@@ -258,11 +322,37 @@ func Load(p string) *Config {
 // reports beta configuration that should be rewritten in its clean shape:
 // malformed entries pruned, the null namespace normalized away.
 func (c *Config) decode(data []byte) (betaChanged bool) {
+	betaChanged, _ = c.decodeWithMigration(data)
+	return betaChanged
+}
+
+func (c *Config) decodeWithMigration(data []byte) (betaChanged bool, legacyState bool) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
-		issue := Issue{Kind: IssueParseFailed, Detail: "the file is not a JSON object"}
+		detail := "the file is not a JSON object"
+		var line, col int
 		if err != nil {
-			issue.Detail = err.Error()
+			detail = RedactConfigText(err.Error())
+			var synErr *json.SyntaxError
+			if errors.As(err, &synErr) {
+				line, col = lineColFromOffset(data, synErr.Offset)
+			} else {
+				var typeErr *json.UnmarshalTypeError
+				if errors.As(err, &typeErr) {
+					line, col = lineColFromOffset(data, typeErr.Offset)
+				}
+			}
+		}
+		if line == 0 {
+			line, col = 1, 1
+		}
+		issue := Issue{
+			Kind:    IssueParseFailed,
+			Detail:  detail,
+			File:    c.path,
+			Line:    line,
+			Col:     col,
+			Snippet: RedactSnippet(data, line),
 		}
 		// The original file stays exactly as it is; a backup copy
 		// preserves it before anything can write the configuration back
@@ -280,8 +370,10 @@ func (c *Config) decode(data []byte) (betaChanged bool) {
 			issue.Detail += " — and no backup copy could be written, so the broken file is the only one left: saving is refused until a backup succeeds"
 		}
 		c.issues = append(c.issues, issue)
-		return
+		return false, false
 	}
+
+	spans := scanTopLevelJSONSpans(data)
 
 	c.stableKeys = make(map[string]bool, len(raw))
 	for key := range raw {
@@ -301,7 +393,16 @@ func (c *Config) decode(data []byte) (betaChanged bool) {
 			if err := json.Unmarshal(betaRaw, &probe); err == nil && probe != nil {
 				c.Beta, betaChanged = parseBetaFeatures(betaRaw)
 			} else {
-				c.issues = append(c.issues, Issue{Kind: IssueSchemaInvalid, Key: "betaFeatures", Detail: "the beta namespace is not an object"})
+				sp := spans["betaFeatures"]
+				c.issues = append(c.issues, Issue{
+					Kind:    IssueSchemaInvalid,
+					Key:     "betaFeatures",
+					Detail:  "the beta namespace is not an object",
+					File:    c.path,
+					Line:    sp.valLine,
+					Col:     sp.valCol,
+					Snippet: RedactSnippet(data, sp.valLine),
+				})
 				c.preserve("betaFeatures", betaRaw)
 			}
 		} else {
@@ -335,12 +436,26 @@ func (c *Config) decode(data []byte) (betaChanged bool) {
 		delete(raw, "version")
 		var version int
 		if err := json.Unmarshal(v, &version); err != nil {
-			c.issues = append(c.issues, Issue{Kind: IssueSchemaInvalid, Key: "version", Detail: err.Error()})
+			sp := spans["version"]
+			c.issues = append(c.issues, Issue{
+				Kind:    IssueSchemaInvalid,
+				Key:     "version",
+				Detail:  RedactConfigText(err.Error()),
+				File:    c.path,
+				Line:    sp.valLine,
+				Col:     sp.valCol,
+				Snippet: RedactSnippet(data, sp.valLine),
+			})
 			c.preserve("version", v)
 		} else if version > CurrentVersion {
+			sp := spans["version"]
 			c.issues = append(c.issues, Issue{
-				Kind:   IssueVersionNewer,
-				Detail: fmt.Sprintf("version %d is newer than this build's %d", version, CurrentVersion),
+				Kind:    IssueVersionNewer,
+				Detail:  fmt.Sprintf("version %d is newer than this build's %d", version, CurrentVersion),
+				File:    c.path,
+				Line:    sp.valLine,
+				Col:     sp.valCol,
+				Snippet: RedactSnippet(data, sp.valLine),
 			})
 			// The file stays the newer schema's: a save writes its version
 			// back rather than silently downgrading the declaration.
@@ -353,6 +468,7 @@ func (c *Config) decode(data []byte) (betaChanged bool) {
 		value reflect.Value
 	}
 	fields := []field{}
+	knownKeys := []string{"version", "betaFeatures"}
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
 	for i := range t.NumField() {
@@ -365,21 +481,45 @@ func (c *Config) decode(data []byte) (betaChanged bool) {
 			continue
 		}
 		fields = append(fields, field{key, v.Field(i)})
+		if !stateOnlyJSONKeys[key] {
+			knownKeys = append(knownKeys, key)
+		}
 	}
 	for _, f := range fields {
 		r, ok := raw[f.key]
 		if !ok {
 			continue
 		}
+		if stateOnlyJSONKeys[f.key] {
+			legacyState = true
+		}
 		delete(raw, f.key)
 		if err := json.Unmarshal(r, f.value.Addr().Interface()); err != nil {
-			c.issues = append(c.issues, Issue{Kind: IssueSchemaInvalid, Key: f.key, Detail: err.Error()})
+			sp := spans[f.key]
+			c.issues = append(c.issues, Issue{
+				Kind:    IssueSchemaInvalid,
+				Key:     f.key,
+				Detail:  RedactConfigText(err.Error()),
+				File:    c.path,
+				Line:    sp.valLine,
+				Col:     sp.valCol,
+				Snippet: RedactSnippet(data, sp.valLine),
+			})
 			c.preserve(f.key, r)
 			continue
 		}
 		if detail := validate(f.key, f.value); detail != "" {
 			f.value.SetZero()
-			c.issues = append(c.issues, Issue{Kind: IssueValidationFailed, Key: f.key, Detail: detail})
+			sp := spans[f.key]
+			c.issues = append(c.issues, Issue{
+				Kind:    IssueValidationFailed,
+				Key:     f.key,
+				Detail:  RedactConfigText(detail),
+				File:    c.path,
+				Line:    sp.valLine,
+				Col:     sp.valCol,
+				Snippet: RedactSnippet(data, sp.valLine),
+			})
 			c.preserve(f.key, r)
 		}
 	}
@@ -388,9 +528,25 @@ func (c *Config) decode(data []byte) (betaChanged bool) {
 		case "quickHelpInspector", "quickHelpWidth", "inspectorTab":
 			continue // retired global Inspector state
 		}
+		if stateOnlyJSONKeys[key] {
+			legacyState = true
+			continue
+		}
 		c.preserve(key, r)
+		sp := spans[key]
+		sugg := suggestKnownKey(key, knownKeys)
+		c.diagnostics = append(c.diagnostics, Issue{
+			Kind:       IssueUnknownKey,
+			Key:        key,
+			Detail:     "unrecognized configuration key",
+			File:       c.path,
+			Line:       sp.keyLine,
+			Col:        sp.keyCol,
+			Suggestion: sugg,
+			Snippet:    RedactSnippet(data, sp.keyLine),
+		})
 	}
-	return betaChanged
+	return betaChanged, legacyState
 }
 
 // preserve keeps a key's original value for write-back.
@@ -427,6 +583,10 @@ func validate(key string, v reflect.Value) string {
 	switch key {
 	case "appearance":
 		return in("light", "dark")
+	case "terminalAppearance":
+		return in("follow", "light", "dark")
+	case "keymapPreset":
+		return in("default", "vscode", "xcode", "sublime")
 	case "productIconTheme":
 		return in("see", "xcode")
 	case "fileIconTheme":
@@ -449,8 +609,22 @@ func validate(key string, v reflect.Value) string {
 		return in("auto", "unified", "split")
 	case "editorFontSize":
 		return inRange(9, 28)
+	case "editorFontWeight":
+		return inIntRange(100, 900)
+	case "editorLineHeight":
+		return inRange(-20, 100)
 	case "terminalFontSize":
 		return inRange(9, 28)
+	case "terminalFontWeight":
+		return inIntRange(100, 900)
+	case "terminalScrollback":
+		return inIntRange(-1, 1024)
+	case "terminalMinContrast":
+		return inRange(1, 21)
+	case "terminalScrollPrecision":
+		return inRange(0.1, 10)
+	case "terminalScrollDiscrete":
+		return inRange(1, 20)
 	case "editorLineNumbers":
 		return inIntRange(0, 2)
 	case "editorPageGuideColumn":
@@ -501,6 +675,9 @@ func (c *Config) MarshalJSON() ([]byte, error) {
 	var merged map[string]json.RawMessage
 	if err := json.Unmarshal(data, &merged); err != nil {
 		return nil, err
+	}
+	for k := range stateOnlyJSONKeys {
+		delete(merged, k)
 	}
 	version := CurrentVersion
 	if c.fileVersion > version {
@@ -635,10 +812,13 @@ func (c *Config) Save() error {
 			}
 		}
 	}
-	return atomicfile.WriteFilePerm(c.path, 0o600, func(w io.Writer) error {
+	if err := atomicfile.WriteFilePerm(c.path, 0o600, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	return c.ensureState().Save()
 }
 
 // IsTrusted reports whether root is a workspace the user trusts.
@@ -655,7 +835,7 @@ const MaxRecent = 12
 
 // addRecent puts root first among the recent folders.
 func (c *Config) AddRecent(root string) {
-	c.RemoveRecent(root)
+	c.Recent = slices.DeleteFunc(c.Recent, func(p string) bool { return p == root })
 	c.Recent = slices.Insert(c.Recent, 0, root)
 	if len(c.Recent) > MaxRecent {
 		c.Recent = c.Recent[:MaxRecent]
@@ -679,9 +859,20 @@ func (c *Config) ClearRecent() {
 // SetRecentHook sets what runs when the recent folders change.
 func (c *Config) SetRecentHook(fn func()) { c.onRecent = fn }
 
+// AddRecentHook adds a listener that runs whenever the recent folders
+// change, alongside the main recent hook.
+func (c *Config) AddRecentHook(fn func()) {
+	if fn != nil {
+		c.recentHooks = append(c.recentHooks, fn)
+	}
+}
+
 func (c *Config) recentChanged() {
 	if c.onRecent != nil {
 		c.onRecent()
+	}
+	for _, fn := range c.recentHooks {
+		fn()
 	}
 }
 

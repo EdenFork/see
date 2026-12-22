@@ -54,6 +54,7 @@ type terminalEmulator interface {
 	SetFont(termFont)
 	SetCopyOnSelect(termCopyOnSelect)
 	SetMinimumContrast(float32)
+	SetTheme(appearance string)
 }
 
 // termPanel is the bottom panel's state.
@@ -73,13 +74,31 @@ type termPanel struct {
 	focus      *termPane
 	focusSig   *ui.Signal[*termPane]
 	focusReq   *termPane  // a terminal to focus once its view is built
-	focused    bool       // a terminal had the keyboard in the last frame
 	panelOf    ui.Element // the panel's place in the tree, for its focus read live
 	wasMax     bool       // the layout the last frame drew
 	renaming   *termTab
 	rename     string
 	renameSig  *ui.Signal[string]
 	renameOff  bool // whether the field had the keyboard
+}
+
+// focusSignal is the signal every terminal view binds its focus to. It
+// always holds the pane with the keyboard, or nil when keyboard focus is
+// outside the terminals.
+func (tp *termPanel) focusSignal() *ui.Signal[*termPane] {
+	if tp.focusSig == nil {
+		tp.focusSig = ui.NewSignal(tp.focus)
+	}
+	return tp.focusSig
+}
+
+// requestFocus makes p the pane the keyboard goes to. The focus signal
+// is what the terminal views bind to, so writing it before a rebuild
+// lets the new pane take the keyboard when it mounts; nil takes the
+// keyboard out of the terminals.
+func (tp *termPanel) requestFocus(p *termPane) {
+	tp.focus, tp.focusReq = p, p
+	tp.focusSignal().Set(p)
 }
 
 func (tp *termPanel) setLayout(open, maximized bool, view panelView) {
@@ -110,6 +129,7 @@ type termNode struct {
 	first, second *termNode
 	vertical      bool
 	ratio         float32
+	ratioSig      *ui.Signal[float32]
 }
 
 // termPane is one terminal.
@@ -119,6 +139,8 @@ type termPane struct {
 	scrollMultiplier termScrollMultiplier
 	title            string
 	attention        bool
+	exited           bool // non-zero shell exit keeps last screen visible until restarted/closed
+	exitCode         int
 	closed           bool // the user closed it; late callbacks must not revive it
 	lastText         string
 	lastSeen         time.Time // the last time its program printed

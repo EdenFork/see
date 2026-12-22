@@ -226,10 +226,10 @@ func (a *App) openProblem(p problemLocation) {
 // the row's click cannot take the keys to the editor the way opening
 // with a position does. A file without an editor does not open on a
 // click, as a preview neither.
-func (a *App) previewProblem(p problemLocation) {
+func (a *App) previewProblem(p problemLocation) bool {
 	g := a.focus
 	if g == nil {
-		return
+		return false
 	}
 	path := a.docPath(p.path)
 	if d := a.docs[path]; d != nil {
@@ -238,7 +238,7 @@ func (a *App) previewProblem(p problemLocation) {
 	st := g.eds[path]
 	d := a.docs[path]
 	if st == nil || d == nil || d.buf == nil {
-		return
+		return false
 	}
 	// The cursor moving to the diagnostic is a jump Go Back undoes; the
 	// keyboard is the preview's only difference from opening, staying
@@ -251,6 +251,7 @@ func (a *App) previewProblem(p problemLocation) {
 	d.previewOpened = true
 	a.activateIn(g, path)
 	a.focusPreview = ""
+	return true
 }
 
 func (a *App) showProblems() {
@@ -266,7 +267,7 @@ func (a *App) startProjectDiagnostics() {
 	a.problems.started = true
 	a.problems.starting++
 	a.problems.refreshView()
-	gen, ctx := a.gen, a.wsCtx
+	gen, trustGen, ctx := a.gen, a.trustGeneration(), a.wsCtx
 	folders := slices.Clone(a.workspaceFolders)
 	type scanRoot struct {
 		root, realRoot string
@@ -298,7 +299,7 @@ func (a *App) startProjectDiagnostics() {
 		lanes = append(lanes, lane{a.customLSPs[i], a.customCovers[i]})
 	}
 	lanes = append(lanes, lane{a.swiftLSP, func(path string) bool { return languages.SwiftLanguage(path) != "" }})
-	go func() {
+	a.safeGo("app/problems/startProjectDiagnostics", func() {
 		found := map[*langserver.Server]string{}
 		var scanErr error
 		for _, scan := range roots {
@@ -337,19 +338,19 @@ func (a *App) startProjectDiagnostics() {
 			}
 		}
 		a.post.Post(func() {
-			if gen != a.gen {
+			if gen != a.gen || trustGen != a.trustGeneration() {
 				return
 			}
 			a.problems.starting--
 			defer a.problems.refreshView()
 			if scanErr != nil {
-				a.logf("project diagnostics: %v", scanErr)
+				a.logErrorf("project diagnostics: %v", scanErr)
 			}
 			for _, path := range found {
 				a.startProblemServer(path)
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) startProblemServer(path string) {
@@ -363,18 +364,18 @@ func (a *App) startProblemServer(path string) {
 	if state, _ := m.Status(); state != langserver.Off {
 		return
 	}
-	ctx, gen := a.wsCtx, a.gen
+	ctx, gen, trustGen := a.wsCtx, a.gen, a.trustGeneration()
 	a.problems.starting++
 	a.problems.refreshView()
-	go func() {
+	a.safeGo("app/problems/startProblemServer", func() {
 		_, _ = m.Get(ctx)
 		a.post.Post(func() {
-			if gen == a.gen {
+			if gen == a.gen && trustGen == a.trustGeneration() {
 				a.problems.starting--
 				a.problems.refreshView()
 			}
 		})
-	}()
+	})
 }
 
 // problemSeverityColor is a diagnostic's color: the editor theme's, so the
@@ -475,7 +476,7 @@ func (a *App) problemResults() {
 		if a.root != "" && !a.workspaceTrusted() {
 			ui.Column().Style(s.Padding(6, 10), s.Gap(6)).Children(func() {
 				ui.Text(a.trustProblemDetail()).Style(s.TextColor(mutedColor), s.Width(s.Fill))
-				ui.Button(a.trustButtonLabel()).OnClick(func() { a.trustAsk = true })
+				ui.Button(a.trustButtonLabel()).OnClick(func() { a.requestTrust(nil) })
 			})
 			return
 		}
@@ -663,7 +664,9 @@ func (a *App) problemDiagnosticRow(p problemLocation, key problemKey, choose fun
 	row.OnClick(func() {
 		rows := a.problemGroups.items[key.path]
 		if key.item < len(rows) {
-			a.previewProblem(rows[key.item])
+			if !a.previewProblem(rows[key.item]) {
+				a.openProblem(rows[key.item])
+			}
 			choose()
 		}
 	})

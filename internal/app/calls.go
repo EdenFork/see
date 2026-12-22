@@ -128,8 +128,7 @@ func (a *App) showHierarchyAt(g *group, types bool) {
 		return
 	}
 	if !a.workspaceTrusted() {
-		a.trustAsk = true
-		a.afterTrust = func() { a.showHierarchyAt(g, types) }
+		a.requestTrust(func() { a.showHierarchyAt(g, types) })
 		return
 	}
 	cs := &a.calls
@@ -159,7 +158,7 @@ func (a *App) showHierarchyAt(g *group, types bool) {
 	a.finding = true
 	a.findingLabel = a.hierarchyText("Preparing")
 	seq, gen := cs.seq, a.gen
-	go func() {
+	a.safeGo("app/calls/showHierarchyAt", func() {
 		defer cancel()
 		c, err := m.Get(ctx)
 		var items []lsp.CallItem
@@ -192,7 +191,7 @@ func (a *App) showHierarchyAt(g *group, types bool) {
 			}
 			a.callsBuilt(items)
 		})
-	}()
+	})
 }
 
 // callsBuilt roots the tree at the prepared items and expands the
@@ -256,7 +255,7 @@ func (a *App) expandCall(k int) {
 	types := cs.types
 	item := n.item
 	items := cs.items
-	go func() {
+	a.safeGo("app/calls/expandCall", func() {
 		var edges []lsp.CallEdge
 		var err error
 		c, err := m.Get(ctx)
@@ -310,7 +309,7 @@ func (a *App) expandCall(k int) {
 				cs.nodes[k].fetched = true
 			}
 		})
-	}()
+	})
 }
 
 // callsDocMoved reports whether the anchor's buffer has changed since
@@ -573,7 +572,7 @@ func (a *App) loadCallBuffer(path string) {
 		return
 	}
 	gen, seq := a.gen, cs.seq
-	go func() {
+	a.safeGo("app/calls/loadCallBuffer", func() {
 		f, err := workspace.ReadFile(path)
 		if err != nil || f.Kind != workspace.Text {
 			return
@@ -587,7 +586,7 @@ func (a *App) loadCallBuffer(path string) {
 			cs.buffers[path] = buf
 			cs.refreshView()
 		})
-	}()
+	})
 }
 
 // callRow draws one tree row: a kind glyph, the item's name, its file

@@ -104,7 +104,7 @@ func (a *App) gitRepositories() {
 					current := ref.Name == repo.Current
 					a.repositoryRef(1, ref, icons.Branches, current, func(m *ui.Menu) {
 						m.Item(locales.GitSwitchToBranch()).Disabled(current || a.git.busy).OnClick(func() {
-							ctx, root := a.wsCtx, a.git.root
+							ctx, root := a.gitCtx(), a.git.root
 							a.runBranchJob(locales.GitSwitchedToBranch(ref.Name), func() error {
 								return git.Switch(ctx, root, git.Branch{Name: ref.Name}, nil)
 							})
@@ -223,7 +223,7 @@ func (a *App) confirmDelete(label, message, done string, remove func(context.Con
 	if a.git.busy || a.git.root == "" || a.deleteConfirm.Get() != nil || a.wsCtx == nil {
 		return
 	}
-	ctx, root := a.wsCtx, a.git.root
+	ctx, root := a.gitCtx(), a.git.root
 	q := &confirmation{message: message}
 	q.actions = []action{
 		{label, func() {
@@ -273,7 +273,8 @@ func (a *App) selectGitRepository(root string) {
 	}
 	a.git.resolvingPath = ""
 	a.jumpDate = jumpToDate{visible: a.jumpDate.visible}
-	a.git.root = root
+	a.setGitRoot(root, a.gitDirIdentityFor(root))
+	a.git.changesScroll = nil // the new repository's Changes list starts at its top
 	a.resetGitWorktrees()
 	for _, d := range a.docs {
 		if d != nil {
@@ -447,8 +448,8 @@ func (a *App) submitTag(q *gitTagDialog) {
 	}
 	q.saving, q.err = true, ""
 	a.setGitBusy(true)
-	ctx, root, gen, scopeSeq, hash, message := a.wsCtx, a.git.root, a.gen, a.git.scopeSeq, q.hash, q.message
-	go func() {
+	ctx, root, gen, scopeSeq, hash, message := a.gitCtx(), a.git.root, a.gen, a.git.scopeSeq, q.hash, q.message
+	a.safeGo("app/git_repositories/submitTag", func() {
 		err := git.CreateTag(ctx, root, name, message, hash)
 		a.post.Post(func() {
 			if a.gen != gen || a.git.scopeSeq != scopeSeq {
@@ -464,7 +465,7 @@ func (a *App) submitTag(q *gitTagDialog) {
 			}
 			a.refreshGit()
 		})
-	}()
+	})
 }
 
 // gitNavigatorEmpty is the Git navigator before a repository is known:
@@ -503,8 +504,8 @@ func (a *App) initGitRepository() {
 		return
 	}
 	a.git.initializing = true
-	ctx, root, gen := a.wsCtx, a.root, a.gen
-	go func() {
+	ctx, root, gen := a.gitCtx(), a.root, a.gen
+	a.safeGo("app/git_repositories/initGitRepository", func() {
 		err := git.Init(ctx, root)
 		a.post.Post(func() {
 			if a.gen != gen {
@@ -518,7 +519,7 @@ func (a *App) initGitRepository() {
 			a.flash(locales.GitInitializedRepository())
 			a.refreshGitDiscovery()
 		})
-	}()
+	})
 }
 
 func (a *App) cherryPick(cm git.Commit) {
@@ -526,8 +527,8 @@ func (a *App) cherryPick(cm git.Commit) {
 		return
 	}
 	a.setGitBusy(true)
-	ctx, root, gen, scopeSeq := a.wsCtx, a.git.root, a.gen, a.git.scopeSeq
-	go func() {
+	ctx, root, gen, scopeSeq := a.gitCtx(), a.git.root, a.gen, a.git.scopeSeq
+	a.safeGo("app/git_repositories/cherryPick", func() {
 		err := git.CherryPick(ctx, root, cm.Hash)
 		head, paused := "", false
 		if err == nil {
@@ -557,5 +558,15 @@ func (a *App) cherryPick(cm git.Commit) {
 				a.refreshGit()
 			}
 		})
-	}()
+	})
+}
+
+func gitRepositoryContaining(path string, repositories []string) string {
+	for _, root := range repositories {
+		rel, err := filepath.Rel(root, path)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return root
+		}
+	}
+	return ""
 }

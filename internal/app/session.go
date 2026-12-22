@@ -14,6 +14,8 @@ import (
 	"see/internal/workspace"
 )
 
+var diskSpelling = workspace.DiskSpelling
+
 func (a *App) resizedWorkspace(width, height int) {
 	if a.root == "" || width < 480 || height < 320 || width > 10000 || height > 10000 {
 		return
@@ -217,7 +219,7 @@ func (a *App) restoreSession() {
 	}
 	a.restoreRegexToolWindow(s)
 	if s.RightNavigator != nil && *s.RightNavigator >= navFiles && *s.RightNavigator <= navBookmarks {
-		a.rightNavigator = *s.RightNavigator
+		a.setRightNavigator(*s.RightNavigator)
 	}
 	if s.RightSidebar != nil {
 		a.rightSidebar.layout = *s.RightSidebar
@@ -277,7 +279,7 @@ func (a *App) restoreSession() {
 			// their synthetic path: nothing on disk spells it.
 			path := tab.Path
 			if !tab.Untitled {
-				path = workspace.DiskSpelling(tab.Path)
+				path = diskSpelling(tab.Path)
 			}
 			key := path
 			if tab.PreviewTab {
@@ -288,11 +290,12 @@ func (a *App) restoreSession() {
 			}
 			if a.root == "" {
 				a.standaloneSessionDocs[tab.Path] = struct{}{}
+				a.standaloneSessionDocs[path] = struct{}{}
 			}
 			// Saved standalone tabs exist only to reach their recovery record.
 			// If a save removed that record before the session update made it
 			// to disk, do not turn the stale entry into a recent-files reopen.
-			if a.root == "" && !tab.Untitled && pendingStandaloneRecovery(tab.Path) == nil {
+			if a.root == "" && !tab.Untitled && pendingStandaloneRecovery(path, tab.Path) == nil {
 				continue
 			}
 			pos := editor.Pos{Line: max(tab.Line, 0), Col: max(tab.Column, 0)}
@@ -311,6 +314,9 @@ func (a *App) restoreSession() {
 				d := a.docs[path]
 				if d == nil {
 					d = &doc{path: path, uri: uriOf(path), name: filepath.Base(path)}
+					if tab.Path != path {
+						d.recoveryFallbackPath = tab.Path
+					}
 					a.docs[path] = d
 					a.loadDoc(d)
 				}
@@ -318,7 +324,7 @@ func (a *App) restoreSession() {
 				a.activateIn(g, key)
 				a.showLoaded(g, d)
 			} else {
-				a.openIn(g, path, goTo{pos: &pos, folds: tab.Folds})
+				a.openRestoredIn(g, path, tab.Path, goTo{pos: &pos, folds: tab.Folds})
 			}
 			if tab.MarkdownPreview && isMarkdown(path) {
 				if g.markdownPreview == nil {
@@ -332,7 +338,7 @@ func (a *App) restoreSession() {
 		// keys, not paths, and stand as stored.
 		active := saved.Active
 		if active != "" && !isDiffTab(active) {
-			active = workspace.DiskSpelling(active)
+			active = diskSpelling(active)
 		}
 		if saved.ActivePreview {
 			active = markdownTab(active)
@@ -343,9 +349,9 @@ func (a *App) restoreSession() {
 		preview := saved.Preview
 		if preview != "" && !isDiffTab(preview) {
 			if isMarkdownTab(preview) {
-				preview = markdownTab(workspace.DiskSpelling(tabPath(preview)))
+				preview = markdownTab(diskSpelling(tabPath(preview)))
 			} else {
-				preview = workspace.DiskSpelling(preview)
+				preview = diskSpelling(preview)
 			}
 		}
 		if g.has(preview) {
@@ -460,7 +466,7 @@ func (a *App) loadPendingTabs(repo bool) {
 			continue
 		}
 		v := p.v
-		gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.wsCtx, a.git.root
+		gen, scopeSeq, ctx, root := a.gen, a.git.scopeSeq, a.gitCtx(), a.git.root
 		change := git.Change{Path: v.name, Index: ' ', Work: ' '}
 		if v.untracked {
 			change.Index = '?'
@@ -471,7 +477,7 @@ func (a *App) loadPendingTabs(repo bool) {
 				break
 			}
 		}
-		go func() {
+		a.safeGo("app/session/loadPendingTabs", func() {
 			var (
 				cm      git.Commit
 				details git.CommitDetails
@@ -479,7 +485,7 @@ func (a *App) loadPendingTabs(repo bool) {
 				out     []byte
 				view    gitChangeView
 				state   *editor.DiffState
-				nv      *gitDiffTab
+				patch   editor.FilePatch
 				err     error
 			)
 			switch {
@@ -495,7 +501,7 @@ func (a *App) loadPendingTabs(repo bool) {
 					err = errors.New("no text diff")
 				}
 				if err == nil {
-					state = a.newGitChangeState(view, 0)
+					state = prepareGitChangeState(view)
 				}
 			}
 			if err == nil && v.hash != "" && v.commit == nil {
@@ -504,7 +510,7 @@ func (a *App) loadPendingTabs(repo bool) {
 				if err == nil && (len(patches) == 0 || patches[0].Binary) {
 					err = errors.New("no text diff")
 				} else if err == nil {
-					nv = a.newGitDiffTab(patches[0], v.name, v.staged)
+					patch = patches[0]
 				}
 			}
 			a.post.Post(func() {
@@ -521,8 +527,9 @@ func (a *App) loadPendingTabs(repo bool) {
 					v.commit.commit, v.commit.details, v.commit.loading = cm, details, false
 					v.commit.message = message
 				} else if v.change {
-					a.setGitChangeViewState(v, view, state)
+					a.setGitChangeViewState(v, view, state, 0)
 				} else {
+					nv := a.newGitDiffTab(patch, v.name, v.staged)
 					v.state, v.patch = nv.state, nv.patch
 				}
 				for _, g := range a.groups() {
@@ -537,7 +544,7 @@ func (a *App) loadPendingTabs(repo bool) {
 					}
 				}
 			})
-		}()
+		})
 	}
 }
 

@@ -28,6 +28,8 @@ type tabDrag struct {
 }
 
 func (a *App) editorArea() {
+	frameStart := a.beginFrameDiag()
+	defer a.endFrameDiag(frameStart)
 	if a.rightSidebarLayoutRev == nil {
 		a.rightSidebarLayoutRev = ui.NewSignal(uint64(0))
 	}
@@ -98,7 +100,7 @@ func (a *App) navigatorDropPane() {
 	pane := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(colors().Sidebar), style.Radius(6))
 	over := ui.NewSignal(false)
 	pane.OnDragOver(func(_ *navigatorDrag, in bool) { over.Set(in) })
-	pane.OnDrop(func(drag *navigatorDrag, _ ui.Point) { a.queueNavigatorDrop(drag.navigator) })
+	pane.OnDrop(func(drag *navigatorDrag, _ ui.Point) { a.queueNavigatorDrop(drag) })
 	pane.Children(func() {
 		ui.Show(over, func() {
 			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(colors().DropZone), style.BorderWidth(2), style.BorderColor(style.Palette.Accent), style.Radius(6)).PassThrough(true)
@@ -150,6 +152,7 @@ func (a *App) groupView(g *group) {
 		Ref(&g.focusHandle).
 		Label(fmt.Sprintf("%s %d", locales.Catalog.Format(i18n.Locale(), "editorGroup", nil), g.id))
 	paneSize := col.Size()
+	a.followKeyboardFocus(g)
 
 	if !a.groupHasFocusTarget(g) {
 		col.Focusable()
@@ -190,11 +193,6 @@ func (a *App) groupView(g *group) {
 						a.outline.viewRevision().Get()
 						a.jumpBar(g, paneSize.Get().Width)
 					})
-				}
-			}
-			if g == a.focus {
-				if a.trustAsk && g.eds[g.active] != nil {
-					a.trustBanner()
 				}
 			}
 			a.dropArea(g, func() { a.groupContent(g) })
@@ -429,6 +427,9 @@ func (a *App) groupContent(g *group) {
 	} else if v != nil && v.conflict != nil {
 		a.gitConflictContent(g, v)
 		return
+	} else if v != nil && v.combined != nil {
+		a.combinedDiffContent(g, v)
+		return
 	} else if v != nil && v.state == nil {
 		ui.Row().Style(style.Grow(1), style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(8)).Children(func() {
 			ui.Spinner()
@@ -448,8 +449,8 @@ func (a *App) groupContent(g *group) {
 		if v.rev != "" {
 			// A commit's file: the diff over a bar with its permalink,
 			// as the revision comparison's.
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-				view := editor.DiffView(v.state).Style(style.Grow(1), style.Width(style.Fill))
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinHeight(0)).Children(func() {
+				view := editor.DiffView(v.state).Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0))
 				a.diffActivity(view, a.tabFile(g, g.active))
 				if a.focusGroupTarget == g {
 					view.Focus()
@@ -514,7 +515,13 @@ func (a *App) document(g *group, d *doc) {
 		a.imagePreview(g, d)
 	case d.kind == workspace.TooLarge:
 		a.message(locales.TooLargeTitle(d.name),
-			locales.TooLargeDetail(size(d.size), size(workspace.MaxSize)), "", nil)
+			locales.TooLargeDetail(size(d.size), size(workspace.MaxSize)), locales.MsgHEXVIEW(), func() {
+				if g.hexPreview == nil {
+					g.hexPreview = map[string]bool{}
+				}
+				g.hexPreview[d.path] = true
+				g.touch()
+			})
 	case d.kind == workspace.BadEncoding:
 		a.message(locales.BadEncodingTitle(d.name),
 			locales.BadEncodingDetail(), locales.ShowReplacement(), func() {
@@ -526,6 +533,7 @@ func (a *App) document(g *group, d *doc) {
 			st.Theme = a.edTheme
 		}
 		ui.Watch(st.Version, func(v, _ uint64) {
+			d.notifyBufVersion(v)
 			a.syncBlame(d)
 			if v == d.lspVersion {
 				return
@@ -553,7 +561,13 @@ func (a *App) document(g *group, d *doc) {
 		})
 		ui.DynamicOn(d.diskStatusSignal().Get, func(status documentDiskStatus) {
 			if status.conflict {
-				a.banner(colors().WarnBg, locales.FileChangedBanner(), []action{{locales.Overwrite(), func() { a.saveDoc(d, true) }}})
+				a.banner(colors().WarnBg, locales.FileChangedBanner(), []action{{locales.Overwrite(), func() {
+					if d.buf != nil && d.buf.Len() > largeSaveThreshold {
+						a.saveDocAsync(d, true, nil)
+					} else {
+						a.saveDoc(d, true)
+					}
+				}}})
 			}
 			if status.gone {
 				a.banner(colors().WarnBg, locales.FileDeletedBanner(), []action{
@@ -571,23 +585,17 @@ func (a *App) document(g *group, d *doc) {
 		if d.plain || d.lossy {
 			msg := "Large file: syntax highlighting is off."
 			if d.lossy {
-				msg = "Bytes that are not UTF-8 show as �. This file is read-only to protect its encoding."
+				msg = "Non-UTF-8 or NUL bytes show as \uFFFD. This file is read-only to protect its contents."
 			}
 			ui.Text(msg).Style(style.FontSize(11), style.TextColor(colors().Muted), style.Padding(3, 12), style.Width(style.Fill), style.Background(colors().TabBar))
 		}
 		previewing := isMarkdownTab(g.active) || g.markdownPreview[d.path]
 		if previewing && isMarkdown(d.path) {
-			a.markdownView(g, d)
+			a.markdownView(g, d, st)
 			return
 		}
 		if p := g.colorPreview; p != nil && (g != a.focus || g.active != d.path || p.path != d.path || d.buf == nil || p.version != d.buf.Version()) {
 			g.dismissColorPreview()
-		}
-		// Reserve the Git gutter even before a base is available. Comparing
-		// the buffer with itself gives an empty diff without moving line numbers.
-		base := st.DiffBase
-		if base == nil {
-			st.DiffBase = st.Buffer
 		}
 		a.syncBlame(d)
 		if d.linkRevision == nil {
@@ -649,7 +657,7 @@ func (a *App) document(g *group, d *doc) {
 		st.LineBackgrounds = a.diagnosticLineBackgrounds(d, st)
 		st.LineBackgrounds = append(st.LineBackgrounds, bookmarkLineBackgrounds(a.bookmarkedLines(d.path), st.Theme)...)
 		gutterMarks := st.GutterMarks
-		st.GutterMarks = a.bookmarkGutterMarks(d.path)
+		st.GutterMarks = append(slices.Clone(a.bookmarkGutterMarks(d.path)), a.blameGutterMarks(d)...)
 		st.OnGutterClick = func(line int) { a.bookmarks.Toggle(d.path, line); a.saveConfigSoon() }
 		var ed ui.Element
 		row := ui.Row().Style(style.Grow(1), style.Width(style.Fill)).OnHover(func(over bool) {
@@ -690,7 +698,6 @@ func (a *App) document(g *group, d *doc) {
 		st.LineBackgrounds = backgrounds
 		st.GutterMarks = gutterMarks
 		st.OnGutterClick = nil
-		st.DiffBase = base
 		ed.OnPointerMove(func(x, y float32) {
 			wx, wy := ed.LocalToWindow(x, y)
 			g.pointerAnchor = ui.Point{X: wx, Y: wy}
@@ -752,6 +759,9 @@ func (a *App) document(g *group, d *doc) {
 			if !ok {
 				return false
 			}
+			if a.navCancel != nil && (completionInputEdits(in) || (in.Kind == ui.InputKeyDown && (ev.Key == ui.KeyEscape || ev.Key == ui.KeyUp || ev.Key == ui.KeyDown || ev.Key == ui.KeyLeft || ev.Key == ui.KeyRight))) {
+				a.cancelNav()
+			}
 			if cs := a.completionFor(g); completionInputEdits(in) {
 				hasSourceResults := cs.incomplete || (cs.visible && len(cs.originals) > 0)
 				backspace := completionInputBackspace(in)
@@ -781,6 +791,9 @@ func (a *App) document(g *group, d *doc) {
 			if a.signatureInput(g, st, in) {
 				return true
 			}
+			if a.modalEditorInput(g, d, st, ev) {
+				return true
+			}
 			return a.quickHelpEditorInput(g, d, st, in)
 		}
 		edSize := ed.Size()
@@ -789,35 +802,43 @@ func (a *App) document(g *group, d *doc) {
 			edSize.Get()
 			a.gitPeekView(g, d, st, g.textFocusHandle.Bounds())
 		})
-		if p := a.peek; p != nil && p.group == g && p.doc == d {
-			openDef := &peekAction{
-				icon:  icons.OpenInTab,
-				label: commandLabel("definition.goto"),
-				tip:   commandLabel("definition.goto"),
-				do: func() {
-					a.jump(p.group, p.from, p.t, p.enc)
-					a.peek = nil
-				},
+		ui.Dynamic(func() {
+			a.overlayRevision().Get()
+			edSize.Get()
+			peekBounds := g.textFocusHandle.Bounds()
+			if peekBounds.W <= 0 || peekBounds.H <= 0 {
+				return
 			}
-			a.editorPeekAction(bounds, st, p.from.Line, a.peekTitle(p.t), locales.PeekDefinitionClose(), peekContentHeight(st, p), false, openDef, func() { a.peek = nil }, func() {
-				a.peekView(p)
-			})
-		}
-		if ch := a.choices; ch != nil && ch.g == g && ch.from.Path == d.path {
-			closeLabel := locales.MsgCloseReferencesPreview()
-			if ch.title == "definitions" {
-				closeLabel = locales.MsgCloseDefinitionsPreview()
+			if p := a.peek; p != nil && p.group == g && p.doc == d {
+				openDef := &peekAction{
+					icon:  icons.OpenInTab,
+					label: commandLabel("definition.goto"),
+					tip:   commandLabel("definition.goto"),
+					do: func() {
+						a.jump(p.group, p.from, p.t, p.enc)
+						a.setPeek(nil)
+					},
+				}
+				a.editorPeekAction(peekBounds, st, p.from.Line, a.peekTitle(p.t), locales.PeekDefinitionClose(), peekContentHeight(st, p), false, openDef, func() { a.setPeek(nil) }, func() {
+					a.peekView(p)
+				})
 			}
-			if ch.navigation != "" {
-				closeLabel = navigationText(ch.navigation, "Close")
+			if ch := a.choices; ch != nil && ch.g == g && ch.from.Path == d.path {
+				closeLabel := locales.MsgCloseReferencesPreview()
+				if ch.title == "definitions" {
+					closeLabel = locales.MsgCloseDefinitionsPreview()
+				}
+				if ch.navigation != "" {
+					closeLabel = navigationText(ch.navigation, "Close")
+				}
+				var pin *peekAction
+				if ch.title == "references" {
+					pin = &peekAction{icon: icons.Pin, label: commandLabel("references.pin"), tip: commandLabel("references.pin"), do: func() { a.pinReferences(ch) }}
+				}
+				a.editorPeekAction(peekBounds, st, ch.from.Line, fmt.Sprintf("%d %s", len(ch.locs), referenceTitle(ch.title)), closeLabel, 264, false,
+					pin, func() { a.setChoices(nil) }, func() { a.relatedView(ch) })
 			}
-			var pin *peekAction
-			if ch.title == "references" {
-				pin = &peekAction{icon: icons.Pin, label: commandLabel("references.pin"), tip: commandLabel("references.pin"), do: func() { a.pinReferences(ch) }}
-			}
-			a.editorPeekAction(bounds, st, ch.from.Line, fmt.Sprintf("%d %s", len(ch.locs), referenceTitle(ch.title)), closeLabel, 264, false,
-				pin, func() { a.choices = nil }, func() { a.relatedView(ch) })
-		}
+		})
 		line := d.buf.Line(pos.Line)
 		prefix := strings.ReplaceAll(line[:min(pos.Col, len(line))], "\t", "    ")
 		width := c.ShapeText(prefix, style.Of(style.Font(st.Font.Family), style.FontSize(fontSize)), 0).Width
@@ -857,7 +878,10 @@ func (a *App) document(g *group, d *doc) {
 			a.editorGitChangeBars(g, d, st, l.bounds, l.scroll, charWidth, fontSize*lineHeight)
 		})
 		a.renameStrip(bounds, st, d, gutter)
-		a.codeActionLightbulb(g, d, st, bounds, gutter, fontSize, lineHeight)
+		ui.Dynamic(func() {
+			l := layout.Get()
+			a.codeActionLightbulb(g, d, st, l.bounds, gutter, fontSize, lineHeight)
+		})
 		switch {
 		case a.focusEditor == st || a.focusGroupTarget == g:
 			// A navigation went here: the keys read on from it.
@@ -1044,16 +1068,6 @@ type peekAction struct {
 	do          func()
 }
 
-// editorPeek shows content in a popover at a line of the editor, as
-// Xcode's change and reference previews: rounded, lifted off the code by a
-// soft shadow, below the line, or above it where there is no room below.
-// A title "name — detail" shows the detail muted. It is as tall as
-// contentHeight, the height content would take, up to a third of a
-// screenful; content scrolls past that.
-func (a *App) editorPeek(bounds ui.Rect, st *editor.State, line int, title, closeLabel string, contentHeight float32, close, content func()) {
-	a.editorPeekAction(bounds, st, line, title, closeLabel, contentHeight, false, nil, close, content)
-}
-
 // editorPeekAction is editorPeek with a second header action before the
 // close button, or none for a nil action.
 func (a *App) gitPeekView(g *group, d *doc, st *editor.State, bounds ui.Rect) {
@@ -1078,10 +1092,6 @@ func (a *App) gitPeekView(g *group, d *doc, st *editor.State, bounds ui.Rect) {
 
 func (a *App) editorPeekAction(bounds ui.Rect, st *editor.State, line int, title, closeLabel string, contentHeight float32, fitContent bool, act *peekAction, close, content func()) {
 	a.editorPeekSizedContent(bounds, st, line, title, closeLabel, contentHeight, 300, fitContent, act, close, content)
-}
-
-func (a *App) editorPeekSized(bounds ui.Rect, st *editor.State, line int, title, closeLabel string, contentHeight, maxHeight float32, act *peekAction, close, content func()) {
-	a.editorPeekSizedContent(bounds, st, line, title, closeLabel, contentHeight, maxHeight, false, act, close, content)
 }
 
 func (a *App) editorPeekSizedContent(bounds ui.Rect, st *editor.State, line int, title, closeLabel string, contentHeight, maxHeight float32, fitContent bool, act *peekAction, close, content func()) {
@@ -1189,6 +1199,6 @@ func (a *App) trustBanner() {
 			ui.Text(locales.TrustBannerDetail()).Style(style.FontSize(11), style.TextColor(colors().Muted), style.Width(style.Fill))
 		})
 		ui.Button(a.trustButtonLabel()).OnClick(a.trust)
-		ui.Button(locales.NotNow()).OnClick(func() { a.trustAsk, a.afterTrust = false, nil; a.trustDismissed = true })
+		ui.Button(locales.NotNow()).OnClick(a.dismissTrust)
 	})
 }

@@ -89,7 +89,9 @@ func (a *App) syncDocumentLinks(d *doc, st *editor.State) {
 			if ctx.Err() != nil || a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq || d.buf.Version() != version {
 				return
 			}
-			go a.fetchDocumentLinks(ctx, d, m, snap, docURI, seq, gen)
+			a.safeGo("app/document-links", func() {
+				a.fetchDocumentLinks(ctx, d, m, snap, docURI, seq, gen)
+			})
 		})
 	})
 }
@@ -106,6 +108,7 @@ func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Serv
 	}()
 	c, err := m.Get(ctx)
 	if err != nil {
+		a.logLSPWorkerError(m, "document-links", err)
 		return
 	}
 	linksClient, ok := c.(documentLinkClient)
@@ -113,11 +116,13 @@ func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Serv
 		return
 	}
 	if err := m.Sync(ctx, c, docURI, snap); err != nil {
+		a.logLSPWorkerError(m, "document-links", err)
 		return
 	}
 	enc := c.Encoding()
 	raw, err := linksClient.DocumentLinks(ctx, docURI)
 	if err != nil {
+		a.logLSPWorkerError(m, "document-links", err)
 		return // a failed link is invisible, not an error the reader asked for
 	}
 	resolve := linksClient.DocumentLinkResolveSupport()
@@ -130,6 +135,8 @@ func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Serv
 			}
 			if r, err := linksClient.DocumentLinkResolve(ctx, &raw[i]); err == nil && r != nil {
 				raw[i] = *r
+			} else if err != nil {
+				a.logLSPWorkerError(m, "document-links", err)
 			}
 			if ctx.Err() != nil {
 				return
@@ -226,10 +233,11 @@ func (a *App) resolveAndOpenDocLink(d *doc, l *docLink) {
 	}
 	gen, seq := a.gen, d.linkSeq
 	ctx, cancel := context.WithTimeout(a.wsCtx, 10*time.Second)
-	go func() {
+	a.safeGo("app/document_links/resolveAndOpenDocLink", func() {
 		defer cancel()
 		c, err := m.Get(ctx)
 		if err != nil {
+			a.logLSPWorkerError(m, "document-links/resolve", err)
 			return
 		}
 		lc, ok := c.(documentLinkClient)
@@ -237,10 +245,15 @@ func (a *App) resolveAndOpenDocLink(d *doc, l *docLink) {
 			return
 		}
 		if err := m.Sync(ctx, c, d.uri, d.buf.Snapshot()); err != nil {
+			a.logLSPWorkerError(m, "document-links/resolve", err)
 			return
 		}
 		resolved, err := lc.DocumentLinkResolve(ctx, &l.data)
-		if err != nil || resolved == nil || resolved.Target == "" {
+		if err != nil {
+			a.logLSPWorkerError(m, "document-links/resolve", err)
+			return
+		}
+		if resolved == nil || resolved.Target == "" {
 			return
 		}
 		target := resolved.Target
@@ -251,7 +264,7 @@ func (a *App) resolveAndOpenDocLink(d *doc, l *docLink) {
 			l.target = target
 			a.followDocLink(d, target)
 		})
-	}()
+	})
 }
 
 // markdownDocLinks returns the links of a Markdown source as doc links:
@@ -288,6 +301,32 @@ func markdownAnchorLine(src, name string) int {
 	return -1
 }
 
+// localFileURIPath resolves a file:// URI only when it names a local
+// filesystem path (empty host or localhost), rejecting remote hosts
+// (which uri.ToPath turns into Windows UNC paths), UNC paths smuggled
+// through a doubled path separator, and opaque file: URIs.
+func localFileURIPath(raw string, u *url.URL) (string, bool) {
+	if u == nil || !strings.EqualFold(u.Scheme, "file") {
+		return "", false
+	}
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		return "", false
+	}
+	p, err := uri.ToPath(raw)
+	if err != nil {
+		return "", false
+	}
+	// file:////host/share/x and file://localhost//host/share/x parse with
+	// an empty or localhost host and a //host/share/x path, which Windows
+	// turns into a UNC path (\\host\share\x) and opens over SMB. Reject
+	// any decoded path that starts with two separators, including the
+	// percent-encoded slash forms (%2F%2F, %5C%5C).
+	if strings.HasPrefix(strings.ReplaceAll(p, `\`, "/"), "//") {
+		return "", false
+	}
+	return p, true
+}
+
 // followDocLink opens a resolved target by its scheme: file opens in a
 // tab at the link's position where it has one, http and https in the
 // browser, and a bare path relative to the document's directory.
@@ -306,6 +345,7 @@ func (a *App) followDocLink(d *doc, target string) {
 		}
 	}
 	if err != nil {
+		a.logLSPWorkerError(a.serverFor(d.path), "document-links/follow", err)
 		return
 	}
 	// A Windows path parses as a one-letter scheme: c:/x.md as scheme c
@@ -321,9 +361,8 @@ func (a *App) followDocLink(d *doc, target string) {
 	case "file", "":
 		var path string
 		if u.Scheme == "file" {
-			p, err := uri.ToPath(target)
-			if err != nil {
-				a.ctx.OpenURL(target) // a host of its own, as a remote file
+			p, ok := localFileURIPath(target, u)
+			if !ok {
 				return
 			}
 			path = p

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,6 +51,39 @@ func (h *harness) readGit() {
 	h.t.Helper()
 	h.a.refreshGit()
 	h.settle(func() bool { return !h.a.git.loading && !h.a.git.busy })
+}
+
+// The committed baseline arrives after the editor's first frame. Reserving
+// its gutter must not move the text when the real baseline replaces the
+// pending state.
+func TestGitBaselineDoesNotMoveEditorText(t *testing.T) {
+	root := gitRepo(t, map[string]string{"main.go": "package main\n\nfunc main() {\n\tprintln(\"x\")\n}\n"})
+	h := newHarness(t, root)
+	h.readGit()
+	d := h.open("main.go")
+	h.settle(func() bool { return d.gitBase != nil })
+	st := h.a.focus.eds[d.path]
+	if st == nil {
+		t.Fatal("editor state is missing")
+	}
+	h.tt.Frame()
+	loadedX := st.TextX()
+
+	// A newly opened editor paints before loadGitBase's git commands answer.
+	// clearGitBase puts this editor in exactly that pending-baseline state.
+	h.a.clearGitBase(d)
+	h.tt.Frame()
+	pendingX := st.TextX()
+	if pendingX != loadedX {
+		t.Fatalf("pending Git baseline moved text origin: loaded %g, pending %g", loadedX, pendingX)
+	}
+
+	h.a.loadGitBase(d)
+	h.settle(func() bool { return d.gitBase != nil })
+	h.tt.Frame()
+	if got := st.TextX(); got != pendingX {
+		t.Fatalf("Git baseline moved text origin when it arrived: pending %g, loaded %g", pendingX, got)
+	}
 }
 
 func TestGitRangeSelectionAndStageAll(t *testing.T) {
@@ -1160,6 +1194,7 @@ func TestPushFetchPull(t *testing.T) {
 	gitRun(t, bare, "init", "-q", "--bare")
 	gitRun(t, root, "remote", "add", "origin", bare)
 	h := newHarness(t, root)
+	h.a.trust()
 	h.readGit()
 	idle := func() bool { return !h.a.git.busy && !h.a.git.loading }
 
@@ -1211,6 +1246,7 @@ func TestGitAutoFetchUpdatesNavigatorTitleAndLog(t *testing.T) {
 	watches := installControlledWatches(t)
 	h := newHarness(t, root)
 	t.Cleanup(h.a.wsCancel)
+	h.a.trust()
 	h.a.navigator.Set(navGit)
 	h.a.fail("an unacknowledged error")
 	h.a.cfg.SetGitAutoFetch(true)
@@ -1319,6 +1355,7 @@ func TestGitAutoFetchWithoutRefChangesSkipsStatusRefresh(t *testing.T) {
 	gitRun(t, root, "push", "-qu", "origin", "main")
 	h := newHarness(t, root)
 	t.Cleanup(h.a.wsCancel)
+	h.a.trust()
 	h.a.cfg.SetGitAutoFetch(true)
 	h.readGit()
 	h.settle(func() bool { return !h.a.git.busy && !h.a.git.loading })
@@ -1336,6 +1373,7 @@ func TestGitAutoFetchFailureRetriesAndDiscoversRemotes(t *testing.T) {
 	root := gitRepo(t, map[string]string{"a.go": "package a\n"})
 	h := newHarness(t, root)
 	t.Cleanup(h.a.wsCancel)
+	h.a.trust()
 	h.a.cfg.SetGitAutoFetch(true)
 	h.readGit()
 	if !h.a.git.lastFetch.IsZero() {
@@ -1379,6 +1417,7 @@ func TestGitAutoFetchStandsDownOffline(t *testing.T) {
 	gitRun(t, root, "remote", "add", "origin", "https://127.0.0.1:1/r.git")
 	h := newHarness(t, root)
 	t.Cleanup(h.a.wsCancel)
+	h.a.trust()
 	h.a.cfg.SetGitAutoFetch(true)
 	h.readGit()
 	if !h.a.git.offline || h.a.git.fetchFailures != 0 {
@@ -1644,6 +1683,56 @@ func TestWatchLeavesOutWhatGitIgnores(t *testing.T) {
 	}
 }
 
+// Activating a change must not move the Changes list: the row's click
+// redraws the whole navigator (it defers a view bump), and a list
+// redrawn without a tracked scroll state starts back at its top.
+// (Regression: with thousands of changes, clicking one far down the
+// list threw the list back to the first folder.)
+func TestGitChangesActivationKeepsScroll(t *testing.T) {
+	files := map[string]string{}
+	for i := range 100 {
+		files[fmt.Sprintf("src/F%02d.txt", i)] = "base\n"
+	}
+	root := gitRepo(t, files)
+	for i := range 100 {
+		writeFile(t, root, fmt.Sprintf("src/F%02d.txt", i), "changed\n")
+	}
+	h := newHarness(t, root)
+	h.readGit()
+	h.a.navigator.Set(navGit)
+	h.a.git.historyClosed = true
+	h.tt.Frame()
+	h.tt.Frame()
+	header, ok := h.tt.Find(locales.MsgChanges())
+	if !ok {
+		t.Fatal("missing Changes header")
+	}
+	h.tt.Scroll(ui.Point{X: header.X + 60, Y: header.Y + 200}, 0, 300)
+	h.tt.Frame()
+	h.tt.Frame()
+	before, ok := h.tt.Find("F20.txt")
+	if !ok || before.Y < 0 || before.Y > harnessHeight {
+		t.Fatalf("test did not scroll F20.txt into view: %+v (%v)", before, ok)
+	}
+	// Enter on the focused row runs the same OnClick a click does.
+	if err := h.tt.Focus("Unstaged diff: src/F20.txt"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Key(0, ui.KeyEnter)
+	h.tt.Frame()
+	h.tt.Frame()
+	if !h.a.git.selected[gitChangeKey(false, "src/F20.txt")] {
+		t.Fatalf("activation did not select the change: %v", h.a.git.selected)
+	}
+	after, ok := h.tt.Find("F20.txt")
+	if !ok {
+		t.Fatal("F20.txt row went missing after activation")
+	}
+	if after.Y != before.Y {
+		t.Fatalf("activating a change scrolled the Changes list: its row moved from y=%v to y=%v", before.Y, after.Y)
+	}
+}
+
 func TestPatchLargeIgnoresUnchangedFullContextLines(t *testing.T) {
 	lines := make([]string, 0, largeDiffMaxLines+3)
 	for i := 0; i < largeDiffMaxLines+1; i++ {
@@ -1656,5 +1745,61 @@ func TestPatchLargeIgnoresUnchangedFullContextLines(t *testing.T) {
 	}
 	if patchHunkLarge(p) {
 		t.Fatal("full-file context made a small hunk large")
+	}
+}
+
+// The diff of a file in a commit scrolls, including after its unchanged
+// lines are shown.
+func TestCommitFileDiffScrollsWithUnchangedLinesShown(t *testing.T) {
+	var old, nw strings.Builder
+	old.WriteString("package a\n\nimport (\n\t\"fmt\"\n)\n")
+	nw.WriteString("package a\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n")
+	for i := 0; i < 30; i++ {
+		old.WriteString(fmt.Sprintf("func f%d() {}\n", i))
+		nw.WriteString(fmt.Sprintf("func f%d() {}\n", i))
+	}
+	for i := 0; i < 120; i++ {
+		nw.WriteString(fmt.Sprintf("func added%d() {}\n", i))
+	}
+	root := gitRepo(t, map[string]string{"a.go": old.String()})
+	writeFile(t, root, "a.go", nw.String())
+	gitRun(t, root, "add", ".")
+	gitRun(t, root, "commit", "-qm", "add many")
+
+	h := newHarness(t, root)
+	h.a.sidebarOff.Set(true)
+	h.readGit()
+	h.a.loadHistory(true)
+	h.settle(func() bool { return !h.a.git.history.loading })
+	cm := h.a.git.history.commits[0]
+	h.a.openCommit(cm)
+	h.settle(func() bool { v := h.a.focus.diffs[commitTab(cm.Hash)]; return v != nil && !v.commit.loading })
+	h.a.openCommitFile(h.a.focus, cm, git.FileStat{Path: "a.go"})
+	h.settle(func() bool { return h.a.focus.active == commitFileTab(cm.Hash, "a.go") })
+	h.tt.Frame()
+	h.tt.Frame()
+	v := h.a.focus.diffs[h.a.focus.active]
+	if v == nil || v.state == nil {
+		t.Fatal("commit file diff is missing")
+	}
+	expanded := false
+	for _, info := range h.tt.AccessAll() {
+		if strings.HasPrefix(info.Name, "Expand ") && strings.HasSuffix(info.Name, "unmodified lines") {
+			if err := h.tt.Click(info.Name); err == nil {
+				expanded = true
+				h.tt.Frame()
+				h.tt.Frame()
+				break
+			}
+		}
+	}
+	if !expanded {
+		t.Fatalf("no unchanged-lines fold to expand: %q", h.tt.Texts())
+	}
+	bounds := h.a.focus.focusHandle.Bounds()
+	h.tt.Scroll(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2}, 0, 240)
+	h.tt.Frame()
+	if v.state.ScrollY() <= 0 {
+		t.Fatal("the commit file diff did not scroll")
 	}
 }

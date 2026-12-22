@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"see/internal/config"
-	"see/internal/uri"
+	"see/internal/ipc"
 	"see/locales"
 	"slices"
 	"strings"
@@ -51,6 +51,65 @@ func (h *terminalHandle) SetCopyOnSelect(c termCopyOnSelect) {
 	h.t.SetCopyOnSelect(terminal.CopyOnSelect(0))
 }
 func (h *terminalHandle) SetMinimumContrast(v float32) { h.t.SetMinimumContrast(v) }
+func (h *terminalHandle) SetTheme(appearance string) {
+	light, dark := terminalAppearanceThemes(appearance)
+	h.t.SetTheme(light, dark)
+}
+
+func terminalAppearanceThemes(appearance string) (*terminal.Theme, *terminal.Theme) {
+	switch appearance {
+	case "light":
+		t := terminal.LightTheme()
+		return t, t
+	case "dark":
+		t := terminal.DarkTheme()
+		return t, t
+	default:
+		return nil, nil
+	}
+}
+
+func (a *App) effectiveTermEnv(dir string, extraEnv []string, consentPath, consentDigest string) []string {
+	env := slices.Clone(a.cfg.TermEnv)
+	if len(extraEnv) > 0 && consentPath != "" && consentDigest != "" && a.hasTermEnvConsent(consentPath, consentDigest) {
+		env = append(env, extraEnv...)
+	}
+	if a.ipcEndpoint != "" {
+		hasIPC := false
+		prefix := ipc.EnvEndpoint + "="
+		for _, kv := range env {
+			if strings.HasPrefix(kv, prefix) {
+				hasIPC = true
+				break
+			}
+		}
+		if !hasIPC {
+			env = append(env, prefix+a.ipcEndpoint)
+		}
+	}
+	return env
+}
+
+func (a *App) restartTermPane(p *termPane) {
+	if p == nil || p.closed {
+		return
+	}
+	dir := a.paneDir(p)
+	old := p.term
+	p.exited = false
+	p.exitCode = 0
+	p.attention = false
+	p.term = nil
+	if old != nil {
+		old.Close()
+	}
+	if err := a.newTerm(p, dir); err != nil {
+		a.fail(locales.MsgCouldNotStartATerminal() + err.Error())
+		return
+	}
+	a.term.requestFocus(p)
+	a.term.refreshContent()
+}
 
 // terminal returns the Ghostty terminal a pane holds.
 func (p *termPane) terminal() *terminal.Terminal {
@@ -125,9 +184,17 @@ func (a *App) newTerm(p *termPane, dir string) error {
 			}
 			return v << 20
 		}(),
-		Env:             a.cfg.TermEnv,
+		Env:             a.effectiveTermEnv(dir, nil, "", ""),
 		Keybinds:        keybinds,
-		MinimumContrast: float32(a.cfg.TermMinContrast),
+		MinimumContrast: float32(a.cfg.EffectiveTermMinContrast()),
+		Theme: func() *terminal.Theme {
+			l, _ := terminalAppearanceThemes(a.cfg.TermAppearance)
+			return l
+		}(),
+		DarkTheme: func() *terminal.Theme {
+			_, d := terminalAppearanceThemes(a.cfg.TermAppearance)
+			return d
+		}(),
 		// The macOS editing chords reach the program as the keys it
 		// knows: a terminal's line editor and full-screen programs all
 		// move by Home and End, and no program expects a Command chord.
@@ -140,29 +207,36 @@ func (a *App) newTerm(p *termPane, dir string) error {
 		},
 		OnTitle: func(title string) {
 			a.post.Post(func() {
-				if a.gen == gen && !p.closed {
+				if a.gen == gen && !p.closed && p.terminal() == t {
 					p.title = title
 					a.term.refreshContent()
 				}
 			})
 		},
-		OnExit: func(int) {
+		OnExit: func(code int) {
 			a.post.Post(func() {
-				if a.gen == gen && !p.closed {
-					a.closePane(p) // as VS Code closes a terminal whose shell ended
+				if a.gen == gen && !p.closed && p.terminal() == t {
+					if code == 0 {
+						a.closePane(p) // close cleanly when shell exits normally
+						return
+					}
+					p.exited = true
+					p.exitCode = code
+					p.attention = true
+					a.term.refreshContent()
 				}
 			})
 		},
 		OnBell: func() {
 			a.post.Post(func() {
-				if a.gen == gen {
+				if a.gen == gen && p.terminal() == t {
 					a.terminalEvent(p, p.title, "")
 				}
 			})
 		},
 		OnNotify: func(title, body string) {
 			a.post.Post(func() {
-				if a.gen == gen {
+				if a.gen == gen && p.terminal() == t {
 					a.terminalEvent(p, title, body)
 				}
 			})
@@ -280,7 +354,7 @@ func (a *App) withTerminal(fn func()) {
 	tp.loading = true
 	tp.refreshContent()
 	gen := a.gen
-	go func() {
+	a.safeGo("app/terminal/withTerminal", func() {
 		err := terminal.Load()
 		a.post.Post(func() {
 			tp.loading = false
@@ -294,7 +368,7 @@ func (a *App) withTerminal(fn func()) {
 				fn()
 			}
 		})
-	}()
+	})
 }
 
 var termLoaded bool
@@ -308,10 +382,12 @@ func (a *App) clearTerminal(p *termPane) {
 
 // toggleTerminal shows or hides the panel, with a terminal in it.
 func (a *App) toggleTerminal() {
+	if a.cfg != nil && !a.cfg.Modules.TerminalEnabled() {
+		return
+	}
 	tp := &a.term
 	if tp.open {
 		tp.setLayout(false, false, tp.view)
-		tp.focused = false
 		tp.focus = nil
 		if a.focus != nil {
 			a.focusEditor = a.focus.eds[a.focus.active]
@@ -323,11 +399,11 @@ func (a *App) toggleTerminal() {
 	if len(tp.tabs) == 0 {
 		a.newTerminalTab()
 	} else if tp.active != nil {
-		tp.focus = tp.active.active
+		target := tp.active.active
 		if tp.active.zoom != nil {
-			tp.focus = tp.active.zoom
+			target = tp.active.zoom
 		}
-		tp.focusReq = tp.focus
+		tp.requestFocus(target)
 	}
 }
 
@@ -336,7 +412,7 @@ func (a *App) newTerminalTab() { a.newTerminalTabAt(a.root) }
 
 // newTerminalTabAt opens a tab with a new terminal in dir.
 func (a *App) newTerminalTabAt(dir string) {
-	if dir == "" {
+	if dir == "" || (a.cfg != nil && !a.cfg.Modules.TerminalEnabled()) {
 		return
 	}
 	a.term.setLayout(true, a.term.maximized, panelTerminal)
@@ -350,7 +426,8 @@ func (a *App) newTerminalTabAt(dir string) {
 		tp.nextID++
 		tab := &termTab{id: tp.nextID, root: &termNode{id: p.id, pane: p}, active: p}
 		tp.tabs = append(tp.tabs, tab)
-		tp.active, tp.focus, tp.focusReq = tab, p, p
+		tp.active = tab
+		tp.requestFocus(p)
 		tp.refreshContent()
 	})
 }
@@ -385,22 +462,29 @@ func (a *App) splitTerminal(vertical bool) {
 		return
 	}
 	a.withTerminal(func() {
-		tp := &a.term
 		p, ok := a.spawnTermPane(a.paneDir(anchor), a.shellTitle())
 		if !ok {
 			return
 		}
-		tp.nextID++
-		if !tab.root.split(anchor, p, vertical, tp.nextID) {
-			if p.term != nil {
-				p.term.Close()
-			}
-			return
+		if !a.addSplitPane(tab, anchor, p, vertical) && p.term != nil {
+			p.term.Close()
 		}
-		tab.active, tp.focus, tp.focusReq = p, p, p
-		tp.refreshContent()
-		tp.setLayout(true, tp.maximized, panelTerminal)
 	})
+}
+
+// addSplitPane puts p beside anchor and gives it the keyboard, as Cmd+D
+// does: its outline lights and keys typed next reach it.
+func (a *App) addSplitPane(tab *termTab, anchor, p *termPane, vertical bool) bool {
+	tp := &a.term
+	tp.nextID++
+	if !tab.root.split(anchor, p, vertical, tp.nextID) {
+		return false
+	}
+	tab.active = p
+	tp.requestFocus(p)
+	tp.refreshContent()
+	tp.setLayout(true, tp.maximized, panelTerminal)
+	return true
 }
 
 // closePane closes a terminal: its split goes with it, its tab with its
@@ -437,16 +521,16 @@ func (a *App) closePane(p *termPane) {
 			tab.active = left[min(i, len(left)-1)]
 		}
 		if tp.focus == p {
-			tp.focus = nil
+			var next *termPane
 			if tp.active != nil {
-				tp.focus = tp.active.active
+				next = tp.active.active
 				if tp.active.zoom != nil {
-					tp.focus = tp.active.zoom
+					next = tp.active.zoom
 				}
-				tp.focusReq = tp.focus
 			} else if a.focus != nil {
 				a.focusEditor = a.focus.eds[a.focus.active]
 			}
+			tp.requestFocus(next)
 		}
 		if len(tp.tabs) == 0 {
 			tp.setLayout(false, false, tp.view)
@@ -469,13 +553,12 @@ func (a *App) selectTermTab(tab *termTab) {
 	}
 	tp := &a.term
 	tp.active = tab
-	tp.setLayout(tp.open, tp.maximized, panelTerminal)
+	target := tab.active
 	if tab.zoom != nil {
-		tp.focus = tab.zoom
-	} else {
-		tp.focus = tab.active
+		target = tab.zoom
 	}
-	tp.focusReq = tp.focus
+	tp.requestFocus(target)
+	tp.setLayout(tp.open, tp.maximized, panelTerminal)
 	tp.refreshContent()
 }
 
@@ -567,11 +650,11 @@ func (a *App) toggleTermZoom() {
 	} else {
 		tab.zoom = tab.active
 	}
+	target := tab.active
 	if tab.zoom != nil {
-		a.term.focusReq = tab.zoom
-	} else {
-		a.term.focusReq = tab.active
+		target = tab.zoom
 	}
+	a.term.requestFocus(target)
 	a.term.refreshContent()
 }
 
@@ -686,7 +769,7 @@ func (a *App) openRestoredTerminals(s config.Workspace) {
 				tp.nextID++
 				p := &termPane{id: tp.nextID, title: sp.Title}
 				if err := a.newTerm(p, sp.Dir); err != nil {
-					a.logf("session: restoring terminal: %v", err)
+					a.logErrorf("session: restoring terminal: %v", err)
 					failed = true
 					break
 				}
@@ -726,6 +809,7 @@ func (a *App) openRestoredTerminals(s config.Workspace) {
 			if tp.active.zoom != nil {
 				tp.focus = tp.active.zoom
 			}
+			tp.requestFocus(tp.focus)
 		}
 		if len(tp.tabs) == 0 {
 			tp.setLayout(false, tp.maximized, tp.view)
@@ -837,8 +921,9 @@ func (a *App) openTermLink(p *termPane, link string) bool {
 		if err != nil {
 			return false
 		}
-		path, err = uri.ToPath(link)
-		if err != nil {
+		var ok bool
+		path, ok = localFileURIPath(link, u)
+		if !ok {
 			return false
 		}
 		fragment = u.Fragment
@@ -990,7 +1075,8 @@ func (a *App) applyTerminalPrefs() {
 			if p.term != nil {
 				p.term.SetFont(a.terminalFont())
 				p.term.SetCopyOnSelect(cos)
-				p.term.SetMinimumContrast(float32(a.cfg.TermMinContrast))
+				p.term.SetMinimumContrast(float32(a.cfg.EffectiveTermMinContrast()))
+				p.term.SetTheme(a.cfg.TermAppearance)
 			}
 		}
 	}

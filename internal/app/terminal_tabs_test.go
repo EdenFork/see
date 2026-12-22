@@ -1,7 +1,9 @@
 package app
 
 import (
+	"image"
 	"image/color"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -47,10 +49,34 @@ func TestTerminalTabsBarSelectsTabs(t *testing.T) {
 	if err := h.tt.Click("build server"); err != nil {
 		t.Fatal(err)
 	}
-	if h.a.term.active != t2 || h.a.term.focus != t2.active {
-		t.Fatalf("click selected tab %p focus %p", h.a.term.active, h.a.term.focus)
+	if h.a.term.active != t2 || h.a.term.focus != t2.active || h.a.term.focusSig.Get() != t2.active {
+		t.Fatalf("click selected tab %p focus %p signal %p", h.a.term.active, h.a.term.focus, h.a.term.focusSig.Get())
 	}
 	_ = t1
+}
+
+func TestTerminalTabLongTitleStaysInTab(t *testing.T) {
+	h := newHarness(t, writeTree(t, map[string]string{"a.txt": "text"}))
+	enableTerminalPanelBeta(h)
+	h.open("a.txt")
+	long := "devin: [Image #1: CleanShot 2026-12-08 at 22.20.00@2x.png, with a much longer suffix]"
+	p := &termPane{id: 1, title: long}
+	tab := &termTab{id: 1, root: &termNode{id: 1, pane: p}, active: p}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p})
+	h.tt.Frame()
+
+	name, detail := h.a.termTabLabel(tab)
+	tabRect, ok := h.tt.Find(name + " " + detail)
+	if !ok {
+		t.Fatalf("terminal tab missing: %v", h.tt.Texts())
+	}
+	textRect, ok := h.tt.Find(name)
+	if !ok {
+		t.Fatalf("terminal tab title missing: %v", h.tt.Texts())
+	}
+	if textRect.X+textRect.W > tabRect.X+tabRect.W+0.5 {
+		t.Fatalf("terminal tab title overflows: text %v, tab %v", textRect, tabRect)
+	}
 }
 
 func TestTerminalTabDragBackwardReordersAfterTheBuild(t *testing.T) {
@@ -171,6 +197,30 @@ func TestTerminalPanelShortcutsActOnTheTerminal(t *testing.T) {
 	}
 }
 
+// In a focused terminal Cmd+Shift+W closes the terminal tab, not the
+// workspace window.
+func TestTerminalShiftCmdWClosesTabNotWindow(t *testing.T) {
+	h := newHarness(t, writeTree(t, map[string]string{"a.txt": "text"}))
+	d := h.open("a.txt")
+	p := &termPane{id: 1, title: "zsh"}
+	tab := &termTab{id: 1, root: &termNode{id: 1, pane: p}, active: p}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: p})
+	h.tt.Frame()
+	if err := h.tt.Focus(locales.MsgHideThePanel()); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Key(ui.Cmd|ui.Shift, ui.KeyW)
+	if len(h.a.term.tabs) != 0 {
+		t.Fatalf("Cmd+Shift+W in the terminal left %d tabs", len(h.a.term.tabs))
+	}
+	if h.host.closed != 0 {
+		t.Fatalf("Cmd+Shift+W in the terminal closed the window %d times", h.host.closed)
+	}
+	if h.a.focus == nil || h.a.focus.active != d.path {
+		t.Fatal("Cmd+Shift+W in the terminal closed the editor")
+	}
+}
+
 func TestEditorShortcutsReturnAfterTerminalFocus(t *testing.T) {
 	h := newHarness(t, writeTree(t, map[string]string{"a.txt": "text"}))
 	h.open("a.txt")
@@ -219,13 +269,78 @@ func TestSingleTerminalPaneHasNoRepeatedHeader(t *testing.T) {
 func TestZoomTermPaneToggles(t *testing.T) {
 	h, t1, _ := termTabsHarness(t)
 	h.a.toggleTermZoom()
-	if t1.zoom != t1.active {
+	if t1.zoom != t1.active || h.a.term.focusSig.Get() != t1.zoom {
 		t.Fatalf("zoom %p want %p", t1.zoom, t1.active)
 	}
 	h.a.toggleTermZoom()
-	if t1.zoom != nil {
-		t.Fatalf("unzoom kept %p", t1.zoom)
+	if t1.zoom != nil || h.a.term.focusSig.Get() != t1.active {
+		t.Fatalf("unzoom kept %p, focus signal %p", t1.zoom, h.a.term.focusSig.Get())
 	}
+}
+
+// The outline of a split pane follows the terminal that has the
+// keyboard, not whichever pane was active when the cards were built,
+// and clicking a pane's header moves the keyboard there.
+func TestSplitPaneFocusMovesOutline(t *testing.T) {
+	h := newHarness(t, writeTree(t, map[string]string{"a.txt": "text"}))
+	h.open("a.txt")
+	enableTerminalPanelBeta(h)
+	left := &termPane{id: 1, title: "vim"}
+	right := &termPane{id: 2, title: "node"}
+	root := &termNode{id: 1, first: &termNode{id: 1, pane: left}, second: &termNode{id: 2, pane: right}, ratio: 50}
+	tab := &termTab{id: 1, name: "main", root: root, active: right}
+	focusSig := ui.NewSignal[*termPane](right)
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, tabs: []*termTab{tab}, active: tab, focus: right, focusSig: focusSig})
+	h.tt.Frame()
+
+	vimRect, ok := h.tt.Find("vim")
+	if !ok {
+		t.Fatalf("left pane header missing: %v", h.tt.Texts())
+	}
+	nodeRect, ok := h.tt.Find("node")
+	if !ok {
+		t.Fatalf("right pane header missing: %v", h.tt.Texts())
+	}
+	rightFocused := h.tt.Image()
+	mid := int((vimRect.X + nodeRect.X + nodeRect.W) / 2)
+	y0 := int(vimRect.Y) - 12
+	y1 := int(vimRect.Y+vimRect.H) + 12
+
+	focusSig.Set(left)
+	h.tt.Frame()
+	leftFocused := h.tt.Image()
+	if n := changedPixels(rightFocused, leftFocused, 0, y0, mid, y1); n == 0 {
+		t.Fatal("left pane outline stayed unfocused after its terminal took the keyboard")
+	}
+	if n := changedPixels(rightFocused, leftFocused, mid, y0, rightFocused.Bounds().Dx(), y1); n == 0 {
+		t.Fatal("right pane outline stayed focused after its terminal lost the keyboard")
+	}
+
+	if err := h.tt.Click("node"); err != nil {
+		t.Fatal(err)
+	}
+	if focusSig.Get() != right || tab.active != right {
+		t.Fatalf("header click left focus %p active %p, want right pane %p", focusSig.Get(), tab.active, right)
+	}
+	afterClick := h.tt.Image()
+	if n := changedPixels(leftFocused, afterClick, 0, y0, mid, y1); n == 0 {
+		t.Fatal("left pane outline stayed focused after the right header was clicked")
+	}
+	if n := changedPixels(leftFocused, afterClick, mid, y0, afterClick.Bounds().Dx(), y1); n == 0 {
+		t.Fatal("right pane outline did not light after its header was clicked")
+	}
+}
+
+func changedPixels(a, b *image.RGBA, x0, y0, x1, y1 int) int {
+	n := 0
+	for y := max(y0, 0); y < min(y1, b.Bounds().Dy()); y++ {
+		for x := max(x0, 0); x < min(x1, b.Bounds().Dx()); x++ {
+			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // A zoomed pane says how many panes it hides, and the chip brings them
@@ -407,5 +522,160 @@ func TestTabAttentionDotSurvivesHover(t *testing.T) {
 	}
 	if !hasAttentionColorLeftOf(h, closeRect) {
 		t.Fatal("hover replaced the attention dot with the close button")
+	}
+}
+
+func termPaneResizeHarness(t *testing.T, beta, vertical bool) (*harness, *termNode) {
+	t.Helper()
+	h := newHarness(t, writeTree(t, map[string]string{"a.txt": "text"}))
+	h.open("a.txt")
+	if beta {
+		enableTerminalPanelBeta(h)
+	}
+	left := &termPane{id: 1, title: "left"}
+	right := &termPane{id: 2, title: "right"}
+	root := &termNode{
+		id:       1,
+		first:    &termNode{id: 1, pane: left},
+		second:   &termNode{id: 2, pane: right},
+		vertical: vertical,
+		ratio:    50,
+	}
+	tab := &termTab{id: 1, name: "main", root: root, active: left}
+	h.setTerminalPanel(termPanel{open: true, view: panelTerminal, maximized: true, tabs: []*termTab{tab}, active: tab, focus: left})
+	h.tt.Frame()
+	return h, root
+}
+
+func termPaneSplitter(t *testing.T, h *harness, vertical bool) ui.AccessInfo {
+	t.Helper()
+	var found []ui.AccessInfo
+	for _, a := range h.tt.AccessAll() {
+		if a.Role != ui.RoleSplitter || a.Name != locales.MsgResizePanes() {
+			continue
+		}
+		if (vertical && a.Bounds.H == termDividerHit) || (!vertical && a.Bounds.W == termDividerHit) {
+			found = append(found, a)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("wanted one %v pane divider, got %d: %+v", vertical, len(found), found)
+	}
+	return found[0]
+}
+
+func TestTermPaneDividerDragResizesPanes(t *testing.T) {
+	cases := []struct {
+		name           string
+		beta, vertical bool
+	}{
+		{"cards across", true, false},
+		{"cards down", true, true},
+		{"legacy across", false, false},
+		{"legacy down", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, root := termPaneResizeHarness(t, tc.beta, tc.vertical)
+			div := termPaneSplitter(t, h, tc.vertical)
+			start := div.Bounds.Center()
+			end := ui.Point{X: start.X + 100, Y: start.Y}
+			if tc.vertical {
+				end = ui.Point{X: start.X, Y: start.Y + 100}
+			}
+			var beforeHeader ui.Rect
+			if tc.beta {
+				var ok bool
+				beforeHeader, ok = h.tt.Find("right")
+				if !ok {
+					t.Fatalf("right pane header missing: %v", h.tt.Texts())
+				}
+			}
+			h.tt.Drag(start, end)
+			if root.ratio < 58 || root.ratio > 85 {
+				t.Fatalf("ratio after dragging 100px = %v, want a moderate increase from 50", root.ratio)
+			}
+			after := termPaneSplitter(t, h, tc.vertical)
+			moved := after.Bounds.X - div.Bounds.X
+			if tc.vertical {
+				moved = after.Bounds.Y - div.Bounds.Y
+			}
+			if moved < 98 || moved > 102 {
+				t.Fatalf("divider moved %v along its axis, want 100", moved)
+			}
+			if tc.beta {
+				header, ok := h.tt.Find("right")
+				if !ok {
+					t.Fatalf("right pane header missing after drag: %v", h.tt.Texts())
+				}
+				shift := header.X - beforeHeader.X
+				if tc.vertical {
+					shift = header.Y - beforeHeader.Y
+				}
+				if shift < 98 || shift > 102 {
+					t.Fatalf("right pane shifted %v along the split axis, want 100", shift)
+				}
+			}
+		})
+	}
+}
+
+func TestTermPaneDividerDoubleClickResets(t *testing.T) {
+	h, root := termPaneResizeHarness(t, true, false)
+	div := termPaneSplitter(t, h, false)
+	before, ok := h.tt.Find("right")
+	if !ok {
+		t.Fatalf("right pane header missing: %v", h.tt.Texts())
+	}
+	start := div.Bounds.Center()
+	h.tt.Drag(start, ui.Point{X: start.X + 120, Y: start.Y})
+	if root.ratio <= 55 {
+		t.Fatalf("drag left ratio at %v", root.ratio)
+	}
+	dragged := termPaneSplitter(t, h, false)
+	h.tt.ClickCount(dragged.Bounds.Center(), 2)
+	if root.ratio != 50 {
+		t.Fatalf("double click left ratio at %v, want 50", root.ratio)
+	}
+	reset := termPaneSplitter(t, h, false)
+	if moved := reset.Bounds.X - div.Bounds.X; moved < -1 || moved > 1 {
+		t.Fatalf("double click left divider %v away from its half position", moved)
+	}
+	after, ok := h.tt.Find("right")
+	if !ok {
+		t.Fatalf("right pane header missing after reset: %v", h.tt.Texts())
+	}
+	if moved := after.X - before.X; moved < -1 || moved > 1 {
+		t.Fatalf("double click left right header %v away from its half position", moved)
+	}
+}
+
+func TestTermPaneDividerDragPersistsRatio(t *testing.T) {
+	h, root := termPaneResizeHarness(t, true, false)
+	h.a.cfg.SetPath(filepath.Join(t.TempDir(), "config.json"))
+	h.a.saveConfig()
+	div := termPaneSplitter(t, h, false)
+	start := div.Bounds.Center()
+	h.tt.Drag(start, ui.Point{X: start.X + 120, Y: start.Y})
+	dragged := root.ratio
+	if dragged <= 55 {
+		t.Fatalf("drag left ratio at %v", dragged)
+	}
+	if h.a.saveTimer == nil {
+		t.Fatal("dragging a pane divider did not schedule a config save")
+	}
+	h.a.saveConfig()
+	loaded := config.Load(h.a.cfg.Path())
+	ws := loaded.Workspaces[h.a.root]
+	if len(ws.Terminals) != 1 || ws.Terminals[0].Root == nil {
+		t.Fatalf("saved terminal layout missing: %+v", ws.Terminals)
+	}
+	saved := ws.Terminals[0].Root
+	if diff := saved.Ratio - dragged; diff < -0.01 || diff > 0.01 {
+		t.Fatalf("saved ratio = %v, dragged ratio = %v", saved.Ratio, dragged)
+	}
+	restored := restoreTermLayout(saved, []*termPane{{id: 1}, {id: 2}})
+	if restored == nil || restored.ratio != saved.Ratio {
+		t.Fatalf("restored split = %+v, want ratio %v", restored, saved.Ratio)
 	}
 }

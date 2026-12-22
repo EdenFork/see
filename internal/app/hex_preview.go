@@ -105,9 +105,7 @@ func (a *App) hexView(g *group, d *doc) {
 		viewSize = h.sess.Size()
 	}
 	count := hexview.Rows(viewSize)
-	if count > int64(math.MaxInt) {
-		count = int64(math.MaxInt)
-	}
+	windowStart := control.ensureWindow()
 	charWidth := ui.ShapeText("0", style.Of(style.Font("monospace"), style.FontSize(12)), 0).Width
 	digits := hexOffsetDigits(viewSize)
 	offsetWidth := float32(digits+3) * charWidth
@@ -172,6 +170,13 @@ func (a *App) hexView(g *group, d *doc) {
 			}).OnClick(func() {
 				a.copyHex(d, control, c)
 			})
+			if !g.hexPreview[d.path] && d.kind == workspace.Binary && d.image == nil && !d.video && viewSize <= workspace.MaxSize {
+				ui.Button(locales.OpenAsText()).Style(style.Height(26)).OnClick(func() {
+					d.lossy = true
+					delete(g.hexPreview, d.path)
+					a.reloadDoc(d)
+				})
+			}
 		})
 		head := ui.Row().Style(style.Width(style.Fill), style.Overflow(style.Clip), style.Height(30), style.Align(style.Center), style.Background(func() style.Color { return colors().TabBar }), style.BorderColor(hairlineColor), style.BorderWidth(0, 0, 1, 0))
 		head.Children(func() {
@@ -200,12 +205,16 @@ func (a *App) hexView(g *group, d *doc) {
 			} else if count == 0 {
 				ui.Text(locales.MsgEmptyFile()).Style(style.Padding(12, 16))
 			} else {
-				rows := make([]int, int(count))
-				for i := range rows {
-					rows[i] = i
-				}
-				list := ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-					offset := int64(i) * hexview.RowBytes
+				list := ui.List(func() []int64 {
+					start := windowStart.Get()
+					winRows := min(hexWindowMaxRows, max(int64(0), count-start))
+					rows := make([]int64, winRows)
+					for i := range rows {
+						rows[i] = start + int64(i)
+					}
+					return rows
+				}, func(rowIdx int64) int64 { return rowIdx }, func(rowIdx int64, _ ui.ListRow) {
+					offset := rowIdx * hexview.RowBytes
 					pageOffset := offset / hexview.PageBytes * hexview.PageBytes
 					ui.DynamicOn(func() *hexPage {
 						h.revision.Get()
@@ -221,7 +230,7 @@ func (a *App) hexView(g *group, d *doc) {
 								return
 							}
 						}
-						ui.Textf("%0*X  …", digits, offset).Style(style.Font("monospace"), style.FontSize(12), style.SingleLine(true), style.Padding(3, 16))
+						ui.Textf("%0*X  …", digits, offset).Style(style.Height(hexRowHeight), style.Font("monospace"), style.FontSize(12), style.SingleLine(true), style.Padding(3, 16))
 					})
 					ui.Effect(func() {
 						h.revision.Get()
@@ -229,11 +238,11 @@ func (a *App) hexView(g *group, d *doc) {
 							a.requestHexPage(d, h, pageOffset)
 						}
 					})
-				}).RowHeight(24).RowWidth(rowWidth).ScrollWith(head).Style(style.Grow(1), style.Width(style.Fill)).Label(locales.MsgFileBytes())
+				}).RowHeight(hexRowHeight).RowWidth(rowWidth).ScrollWith(head).Style(style.Grow(1), style.Width(style.Fill)).Label(locales.MsgFileBytes())
 				list.Key(d.path)
 				control.list = list
 				if control.selected {
-					list.ScrollTo(int(control.cursor/hexview.RowBytes), style.Center)
+					control.scrollToRow(control.cursor/hexview.RowBytes, count, true)
 				}
 				for _, item := range []struct {
 					key   ui.Key
@@ -279,7 +288,7 @@ func (a *App) requestHexPage(d *doc, h *hexState, offset int64) {
 	}
 	h.pending[offset] = true
 	path, sess, gen, seq, ctx := d.path, h.sess, a.gen, d.seq, a.wsCtx
-	go func() {
+	a.safeGo("app/hex_preview/requestHexPage", func() {
 		data, _, err := sess.ReadAt(ctx, offset, hexview.PageLen(offset, sess.Size()))
 		a.post.Post(func() {
 			// The read is over whatever the completion finds: pending
@@ -317,11 +326,11 @@ func (a *App) requestHexPage(d *doc, h *hexState, offset int64) {
 			h.clock++
 			h.pages[offset] = &hexPage{data: data, used: h.clock}
 		})
-	}()
+	})
 }
 
 func (a *App) hexRow(s *hexControl, offset int64, data []byte, digits int, charWidth, offsetWidth float32) {
-	ui.Row().Style(style.Padding(3, 16), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Height(hexRowHeight), style.Padding(0, 16), style.Align(style.Center)).Children(func() {
 		ui.Textf("%0*X", digits, offset).Style(style.Width(offsetWidth), style.Font("monospace"), style.FontSize(12), style.TextColor(mutedColor), style.SingleLine(true))
 		for i := 0; i < hexview.RowBytes; i++ {
 			if i == 8 {
@@ -361,7 +370,7 @@ func hexCell(s *hexControl, pos int64, text string, value byte, width float32) {
 	})
 	cell.OnClick(func() {
 		s.selectByte(pos, ui.Current().Modifiers()&ui.Shift != 0)
-		if s.list != nil {
+		if s.list != nil && s.list.Valid() {
 			s.list.Focus()
 		}
 	})

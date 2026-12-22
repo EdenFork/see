@@ -16,7 +16,11 @@ import (
 	"see/locales"
 )
 
-const maxHexCopy = 1 << 20
+const (
+	maxHexCopy       = 1 << 20
+	hexRowHeight     = float32(24)
+	hexWindowMaxRows = int64(65536) // 1 MiB window; bounds ui.List slice on multi-GiB files
+)
 
 type hexControl struct {
 	anchor, cursor       int64
@@ -27,8 +31,40 @@ type hexControl struct {
 	cancel               context.CancelFunc
 	seq                  uint64
 	version              int
-	list                 *ui.ListElement[int, int]
+	list                 *ui.ListElement[int64, int64]
+	windowStart          *ui.Signal[int64]
 	revision             *ui.Signal[uint64]
+}
+
+func (s *hexControl) ensureWindow() *ui.Signal[int64] {
+	if s.windowStart == nil {
+		s.windowStart = ui.NewSignal(int64(0))
+	}
+	return s.windowStart
+}
+
+func (s *hexControl) scrollToRow(row, totalRows int64, center bool) {
+	if totalRows <= 0 {
+		return
+	}
+	row = max(int64(0), min(totalRows-1, row))
+	ws := s.ensureWindow()
+	start := ws.Peek()
+	if row < start || row >= start+hexWindowMaxRows {
+		start = max(int64(0), row-hexWindowMaxRows/2)
+		if start+hexWindowMaxRows > totalRows {
+			start = max(int64(0), totalRows-hexWindowMaxRows)
+		}
+		ws.Set(start)
+	}
+	if s.list != nil && s.list.Valid() {
+		rel := int(row - start)
+		if center {
+			s.list.ScrollTo(rel, style.Center)
+		} else {
+			s.list.Reveal(rel, 0, 0)
+		}
+	}
 }
 
 func (s *hexControl) selectByte(pos int64, extend bool) {
@@ -59,9 +95,7 @@ func (s *hexControl) move(delta, size int64, extend bool) {
 	}
 	pos = max(0, min(size-1, pos))
 	s.selectByte(pos, extend)
-	if s.list != nil {
-		s.list.Reveal(int(pos/hexview.RowBytes), 0, 0)
-	}
+	s.scrollToRow(pos/hexview.RowBytes, hexview.Rows(size), false)
 }
 
 func (a *App) jumpHex(s *hexControl, size int64) {
@@ -75,9 +109,7 @@ func (a *App) jumpHex(s *hexControl, size int64) {
 	}
 	s.selectByte(int64(n), false)
 	s.message = ""
-	if s.list != nil {
-		s.list.ScrollTo(int(n/hexview.RowBytes), style.Center)
-	}
+	s.scrollToRow(int64(n)/hexview.RowBytes, hexview.Rows(size), true)
 }
 
 func (a *App) findHex(d *doc, s *hexControl) {
@@ -103,7 +135,7 @@ func (a *App) findHex(d *doc, s *hexControl) {
 	seq := s.seq
 	s.searching, s.message = true, "Searching…"
 	path, sess, gen, version := d.path, d.hex.sess, a.gen, d.seq
-	go func() {
+	a.safeGo("app/hex_controls/findHex", func() {
 		defer cancel()
 		off, err := hexview.Find(ctx, sess, start, pattern)
 		a.post.Post(func() {
@@ -135,11 +167,9 @@ func (a *App) findHex(d *doc, s *hexControl) {
 			s.selectByte(off, false)
 			s.cursor = off + int64(len(pattern)) - 1
 			s.message = locales.Catalog.Format(i18n.Locale(), "msgMatchAtX", map[string]any{"offset": fmt.Sprintf("0x%X", off)})
-			if s.list != nil {
-				s.list.ScrollTo(int(off/hexview.RowBytes), style.Center)
-			}
+			s.scrollToRow(off/hexview.RowBytes, hexview.Rows(hexViewSize(d)), true)
 		})
-	}()
+	})
 }
 
 func (a *App) copyHex(d *doc, s *hexControl, c *ui.Context) {
@@ -156,7 +186,7 @@ func (a *App) copyHex(d *doc, s *hexControl, c *ui.Context) {
 		return
 	}
 	path, sess, gen, version := d.path, d.hex.sess, a.gen, d.seq
-	go func() {
+	a.safeGo("app/hex_controls/copyHex", func() {
 		data, _, err := sess.ReadAt(a.wsCtx, start, end-start)
 		a.post.Post(func() {
 			if a.gen != gen || a.docs[path] != d || d.seq != version {
@@ -184,5 +214,5 @@ func (a *App) copyHex(d *doc, s *hexControl, c *ui.Context) {
 			c.WriteClipboard(b.String())
 			s.message = locales.Catalog.Format(i18n.Locale(), "msgCopiedDBytesAsHex", map[string]any{"count": len(data)})
 		})
-	}()
+	})
 }

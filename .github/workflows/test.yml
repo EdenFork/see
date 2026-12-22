@@ -13,10 +13,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect Code Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code_changed: ${{ steps.filter.outputs.code_changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="origin/${{ github.base_ref }}"
+          changed=$(git diff --name-only "$base"...HEAD)
+          code=$(printf '%s\n' "$changed" | grep -Ev '^(docs/|website/|\.github/ISSUE_TEMPLATE/|LICENSE$|SECURITY\.md$|README.*\.md$|CHANGELOG\.md$|.*\.md$)' || true)
+          if [ -n "$code" ]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   behavior:
     name: Behavior (${{ matrix.os }})
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.code_changed == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -25,8 +52,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Install GTK 4
@@ -42,12 +69,43 @@ jobs:
             esac
           fi
           go install golang.org/x/tools/gopls@v0.24.0
-      - name: Verify behavior and contracts
+      - name: Verify formatting, arch guards, i18n matrix, behavior and contracts
         env:
           # gopls rejects Windows 8.3 aliases in the default user temp path.
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: ./scripts/verify.sh
-      - name: Check concurrent boundaries
+          # Linux runs verifyapp -race in the dedicated step below to avoid duplicating it.
+          SEE_SKIP_VERIFYAPP: ${{ runner.os == 'Linux' && '1' || '0' }}
+        run: |
+          go test -count=1 ./internal/arch ./locales
+          go tool mygo vet .
+          ./scripts/verify.sh
+      - name: Check all packages with race detector
         if: runner.os == 'Linux'
-        run: go test -race -count=1 -timeout=5m ./internal/tasks ./internal/langserver ./internal/lsp ./internal/logs ./internal/avatar
+        run: |
+          export SEE_RG="$(command -v rg)"
+          export SEE_GOPLS="$(command -v gopls)"
+          CGO_ENABLED=1 go run ./scripts/verifyapp -race
+
+  ci:
+    name: CI
+    if: always()
+    needs: [changes, behavior]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Gate merge on required checks
+        shell: bash
+        run: |
+          if [ "${{ needs.changes.result }}" != "success" ]; then
+            echo "changes job failed: ${{ needs.changes.result }}" >&2
+            exit 1
+          fi
+          if [ "${{ needs.changes.outputs.code_changed }}" = "false" ] && [ "${{ needs.behavior.result }}" = "skipped" ]; then
+            echo "Docs-only PR cleanly skipped heavy build matrix."
+            exit 0
+          fi
+          if [ "${{ needs.behavior.result }}" != "success" ]; then
+            echo "behavior matrix failed: ${{ needs.behavior.result }}" >&2
+            exit 1
+          fi
+          echo "All required checks passed."

@@ -14,6 +14,7 @@ import (
 
 	"see/internal/lsp"
 	"see/internal/operr"
+	"see/internal/safego"
 	"see/internal/uri"
 )
 
@@ -102,6 +103,9 @@ type Server struct {
 	// out sends the documents' notifications, in order, on a goroutine
 	// of its own: a write that blocks on a busy server never holds mu.
 	out *outbox
+
+	// afterFunc overrides time.AfterFunc for restart scheduling in tests.
+	afterFunc func(time.Duration, func())
 }
 
 type document struct {
@@ -137,7 +141,7 @@ func New(o Options) *Server {
 		o.Language = func(string) string { return "go" }
 	}
 	s := &Server{o: o, docs: map[string]*document{}, out: newOutbox(), stopped: make(chan struct{})}
-	go s.out.loop()
+	safego.Go("langserver/outbox", s.out.loop)
 	return s
 }
 
@@ -228,7 +232,10 @@ func (s *Server) get(ctx context.Context, recover bool) (Client, error) {
 		s.setState(Starting, nil)
 		startCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		s.cancelStart = cancel
-		go s.run(startCtx, cancel, s.starting, s.attempt)
+		starting, attempt := s.starting, s.attempt
+		safego.Go("langserver/run", func() {
+			s.run(startCtx, cancel, starting, attempt)
+		})
 	}
 	wait := s.starting
 	s.mu.Unlock()
@@ -364,7 +371,13 @@ func (s *Server) failSession(err error) {
 // again in the background; a Retry or a Stop in between wins.
 func (s *Server) afterRestart(delay time.Duration) {
 	attempt := s.attempt
-	time.AfterFunc(delay, func() {
+	afterFunc := s.afterFunc
+	if afterFunc == nil {
+		afterFunc = func(d time.Duration, fn func()) {
+			time.AfterFunc(d, fn)
+		}
+	}
+	afterFunc(delay, func() {
 		s.mu.Lock()
 		if s.closed || s.state != Failed || s.attempt != attempt {
 			s.mu.Unlock()
@@ -538,7 +551,7 @@ func (s *Server) pull(c Client, docURI string, snap editor.Snapshot) {
 	if !ok {
 		return
 	}
-	go func() {
+	safego.Go("langserver/pull-diagnostics", func() {
 		ctx, cancel := s.RequestContext(context.Background())
 		defer cancel()
 		ds, full, err := dc.Diagnostics(ctx, docURI)
@@ -556,7 +569,7 @@ func (s *Server) pull(c Client, docURI string, snap editor.Snapshot) {
 		if valid && s.o.OnDiagnostics != nil {
 			s.o.OnDiagnostics(s, DiagnosticReport{Client: c, URI: docURI, Buffer: &snap, Items: ds})
 		}
-	}()
+	})
 }
 
 func (s *Server) WatchedFiles(changes []lsp.FileChange) {
@@ -629,7 +642,7 @@ func (s *Server) beginStop(timeout time.Duration) {
 	s.client = nil
 	s.docs = nil
 	s.setState(Stopping, nil)
-	go func() {
+	safego.Go("langserver/stop", func() {
 		if starting != nil {
 			<-starting
 		}
@@ -640,7 +653,7 @@ func (s *Server) beginStop(timeout time.Duration) {
 		defer s.mu.Unlock()
 		s.setState(Off, nil)
 		close(s.stopped)
-	}()
+	})
 }
 
 // outbox runs functions one after the other on its goroutine, in the
@@ -685,7 +698,9 @@ func (s *Server) enqueue(fn func(), cost int) bool {
 	}
 	c := s.client
 	s.failSession(errQueueFull)
-	go c.Shutdown(time.Second)
+	safego.Go("langserver/shutdown", func() {
+		c.Shutdown(time.Second)
+	})
 	return false
 }
 

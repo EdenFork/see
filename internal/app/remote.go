@@ -26,7 +26,7 @@ func (a *App) syncGit(doing, done string, args ...string) {
 const gitFetchInterval = 2 * time.Minute
 
 func (a *App) maybeFetchGit(now time.Time) {
-	if !a.cfg.GitAutoFetchEnabled() || a.git.busy || a.git.loading || !a.hasRemote() ||
+	if !a.workspaceTrusted() || !a.cfg.GitAutoFetchEnabled() || a.git.busy || a.git.loading || !a.hasRemote() ||
 		!a.git.lastFetch.IsZero() && now.Sub(a.git.lastFetch) < gitFetchInterval {
 		return
 	}
@@ -53,12 +53,19 @@ func (a *App) runSyncGit(doing, done string, background, refresh bool, args ...s
 	if a.git.busy || a.git.root == "" {
 		return
 	}
+	if !a.workspaceTrusted() {
+		if !background {
+			argsCopy := append([]string(nil), args...)
+			a.requestTrust(func() { a.runSyncGit(doing, done, false, refresh, argsCopy...) })
+		}
+		return
+	}
 	a.git.syncing = doing
 	a.setGitBusy(true)
 	a.git.autoFetching = background
 	a.git.lastFetch = time.Now()
-	ctx, root, gen, scopeSeq := a.wsCtx, a.git.root, a.gen, a.git.scopeSeq
-	go func() {
+	ctx, root, gen, scopeSeq := a.gitCtx(), a.git.root, a.gen, a.git.scopeSeq
+	a.safeGo("app/remote/runSyncGit", func() {
 		if background {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
@@ -79,7 +86,7 @@ func (a *App) runSyncGit(doing, done string, background, refresh bool, args ...s
 					// and the log line would repeat with every retry.
 					if git.Reachable(err) {
 						a.git.fetchFailures++
-						a.logf("git auto-fetch: %v", err)
+						a.logWarnf("git auto-fetch: %v", err)
 					} else {
 						a.git.offline = true
 					}
@@ -106,7 +113,7 @@ func (a *App) runSyncGit(doing, done string, background, refresh bool, args ...s
 				a.refreshGit()
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) gitFetch() { a.gitFetchAfter(false) }
@@ -176,7 +183,7 @@ func (a *App) hasRemote() bool { return len(a.git.remotes) > 0 || a.git.upstream
 // remotes when it has any.
 func (a *App) fetchAndRefresh() {
 	a.git.history.stale = true
-	if a.hasRemote() {
+	if a.hasRemote() && a.workspaceTrusted() {
 		a.gitFetchAfter(true)
 		return
 	}

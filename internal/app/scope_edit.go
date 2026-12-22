@@ -83,8 +83,7 @@ func (a *App) editAllInScopeFor(g *group, d *doc, st *editor.State) {
 		return
 	}
 	if !a.workspaceTrusted() {
-		a.trustAsk = true
-		a.afterTrust = func() { a.editAllInScopeFor(g, d, st) }
+		a.requestTrust(func() { a.editAllInScopeFor(g, d, st) })
 		return
 	}
 	snap := d.buf.Snapshot()
@@ -101,7 +100,7 @@ func (a *App) editAllInScopeFor(g *group, d *doc, st *editor.State) {
 	a.scopeCancel = cancel
 	a.scopePendingState, a.scopePendingGroup, a.scopePendingPath = st, g, path
 	bumpGitView(a.scopeRevision)
-	go func() {
+	a.safeGo("app/scope_edit/editAllInScopeFor", func() {
 		defer cancel()
 		client, err := m.Get(ctx)
 		var ranges []editor.Selection
@@ -147,7 +146,7 @@ func (a *App) editAllInScopeFor(g *group, d *doc, st *editor.State) {
 				a.scopeModeState, a.scopeModeGroup, a.scopeModePath = st, g, path
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) cancelScopeEditRequest() {
