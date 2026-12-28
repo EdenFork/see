@@ -3,9 +3,7 @@ package app
 import (
 	"path/filepath"
 	"runtime"
-	"see/internal/languages"
 	"see/locales"
-	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
@@ -170,7 +168,7 @@ func (a *App) toolbarItems(l toolbarLayout, quickLeft func() float32) {
 				})
 			})
 		}
-		ui.DynamicOn(a.toolbarActivity().Get, func(toolbarActivityState) { a.activityView() })
+		ui.DynamicOn(a.toolbarActivityState, func(toolbarActivityState) { a.activityView() })
 	})
 	if l.centerQuick {
 		ui.Box().Style(style.Grow(1))
@@ -407,36 +405,37 @@ func projectLabel(recent []string, p string) string {
 // activeServer is the language server of the focused file: its state, the
 // error it failed with, its name, and how to retry it.
 func (a *App) activeServer() (state langserver.State, serverErr error, name string, retry func()) {
-	state, serverErr, name, retry = a.lspState, a.lspErr, "gopls", a.retryLSP
 	if a.focus == nil {
-		return
+		return langserver.Off, nil, "", nil
 	}
 	path := a.activePath()
-	switch {
-	case languages.TypeScriptLanguage(path) != "":
-		state, serverErr, name, retry = a.tsState, a.tsErr, "tsrs", a.retryTypeScriptLSP
-	case languages.ClangLanguage(path) != "":
-		state, serverErr, name, retry = a.clangState, a.clangErr, "clangd", a.retryClangd
-	case languages.SwiftLanguage(path) != "":
-		state, serverErr, name, retry = a.swiftState, a.swiftErr, "sourcekit-lsp", a.retrySwiftLSP
-	case languages.CMakeLanguage(path) != "":
-		state, serverErr, name, retry = a.cmakeState, a.cmakeErr, "cmake-language-server", a.retryCMake
-	case a.csharpLSP != nil && languages.IsCSharp(path):
-		state, serverErr = a.csharpLSP.Status()
+	if path == "" {
+		return langserver.Off, nil, "", nil
+	}
+	m := a.serverFor(path)
+	if m == nil {
+		return langserver.Off, nil, "", nil
+	}
+	switch m {
+	case a.lsp:
+		return a.lspState, a.lspErr, "gopls", a.retryLSP
+	case a.tsLSP:
+		return a.tsState, a.tsErr, "tsrs", a.retryTypeScriptLSP
+	case a.clangLSP:
+		return a.clangState, a.clangErr, "clangd", a.retryClangd
+	case a.swiftLSP:
+		return a.swiftState, a.swiftErr, "sourcekit-lsp", a.retrySwiftLSP
+	case a.cmakeLSP:
+		return a.cmakeState, a.cmakeErr, "cmake-language-server", a.retryCMake
+	case a.csharpLSP:
+		state, serverErr := a.csharpLSP.Status()
 		return state, serverErr, a.csharpLSP.Name(), a.retryCSharp
 	}
-	if m := a.customServerFor(path); m != nil {
-		idx := a.customIndex(m)
-		if st, ok := a.customStates[idx]; ok {
-			state, serverErr, name = st.state, st.err, a.customLSPSpecs[idx].Name
-		} else {
-			state, serverErr, name = langserver.Off, nil, m.Name()
-		}
-		if idx >= 0 {
-			retry = func() { a.retryCustomLSP(idx) }
-		}
+	if idx := a.customIndex(m); idx >= 0 {
+		st := a.customStates[idx]
+		return st.state, st.err, a.customLSPSpecs[idx].Name, func() { a.retryCustomLSP(idx) }
 	}
-	return
+	return langserver.Off, nil, "", nil
 }
 
 // activityView is the pill in the middle of the toolbar, as Xcode's: what
@@ -447,54 +446,89 @@ func (a *App) activeServer() (state langserver.State, serverErr error, name stri
 // something to say: work in progress, or a state that went wrong. Ready,
 // and a server that is off, say nothing here.
 func (a *App) activityPending(state langserver.State) bool {
+	ws := a.watchers.summary()
 	switch {
-	case a.finding, a.task != nil && a.task.status == "taskRunning", a.find.running:
+	case a.finding, a.taskCoordinator.isRunning(), a.find.running:
 		return true
 	case state == langserver.Failed, state == langserver.Starting, state == langserver.Degraded:
 		return true
-	case a.watchErr != nil:
+	case ws.hasEntries && (ws.status == watchFailed || ws.status == watchHintsOnly):
 		return true
 	}
 	return false
 }
 
 type toolbarActivityState struct {
-	server      langserver.State
-	name        string
-	serverError string
-	finding     bool
-	findLabel   string
-	searching   bool
-	watchError  string
-	task        *taskRun
-	taskRunning bool
+	server        langserver.State
+	name          string
+	serverError   string
+	finding       bool
+	findLabel     string
+	searching     bool
+	watchStatus   watchStatus
+	watchHasEntry bool
+	watchLabel    string
+	watchTooltip  string
+	task          *taskRun
+	taskRunning   bool
 }
 
-func (a *App) toolbarActivity() *ui.Signal[toolbarActivityState] {
-	read := func() toolbarActivityState {
-		state, err, name, _ := a.activeServer()
-		result := toolbarActivityState{
-			server: state, name: name, finding: a.finding, findLabel: a.findingLabel, searching: a.find.running,
-			task: a.task, taskRunning: a.task != nil && a.task.status == "taskRunning",
-		}
-		if err != nil {
-			result.serverError = shortErr(err)
-		}
-		if a.watchErr != nil {
-			result.watchError = a.watchErr.Error()
-		}
-		return result
+func (a *App) activitySignal() *ui.Signal[uint64] {
+	if a.activityRev == nil {
+		a.activityRev = ui.NewSignal(uint64(0))
 	}
-	snapshot := ui.NewSignal(read())
-	ui.OnFrame(func(ui.Frame) bool {
-		snapshot.Set(read())
-		return true
-	})
-	return snapshot
+	return a.activityRev
+}
+
+func (a *App) bumpActivity() {
+	if a.activityRev != nil {
+		a.activityRev.Set(a.activityRev.Peek() + 1)
+	}
+}
+
+func (a *App) setFinding(active bool, label string) {
+	if a.finding == active && a.findingLabel == label {
+		return
+	}
+	a.finding = active
+	a.findingLabel = label
+	a.bumpActivity()
+}
+
+func (a *App) toolbarActivityState() toolbarActivityState {
+	a.workspace.Get()
+	a.focusSignal().Get()
+	if a.layout != nil {
+		a.layout.revisionSignal().Get()
+	}
+	if a.focus != nil {
+		a.focus.revisionSignal().Get()
+	}
+	a.activitySignal().Get()
+	a.watchers.revisionSignal().Get()
+	a.taskCoordinator.rev().Get()
+	if a.find.revision != nil {
+		a.find.revision.Get()
+	}
+	state, err, name, _ := a.activeServer()
+	ws := a.watchers.summary()
+	run := a.taskCoordinator.current()
+	result := toolbarActivityState{
+		server: state, name: name, finding: a.finding, findLabel: a.findingLabel, searching: a.find.running,
+		watchStatus: ws.status, watchHasEntry: ws.hasEntries, watchLabel: ws.toolbarLabel(), watchTooltip: ws.toolbarTooltip(),
+		task: run, taskRunning: a.taskCoordinator.isRunning(),
+	}
+	if err != nil {
+		result.serverError = shortErr(err)
+	}
+	return result
 }
 
 func (a *App) activityView() {
 	state, serverErr, name, retry := a.activeServer()
+	ws := a.watchers.summary()
+	watchFailedNow := ws.hasEntries && ws.status == watchFailed
+	watchHintsNow := ws.hasEntries && ws.status == watchHintsOnly
 	// Nothing to report, nothing to build: an empty pill would still take
 	// its height, pushing the title above the toolbar's middle.
 	if !a.activityPending(state) {
@@ -510,9 +544,9 @@ func (a *App) activityView() {
 		switch {
 		case a.finding, a.find.running, state == langserver.Starting:
 			dot = style.Palette.Accent
-		case state == langserver.Failed, a.watchErr != nil:
+		case state == langserver.Failed, watchFailedNow:
 			dot = colors().Err
-		case state == langserver.Degraded:
+		case state == langserver.Degraded, watchHintsNow:
 			dot = style.RGB(0xff, 0x95, 0x00)
 		}
 		if dot != colors().Muted {
@@ -522,9 +556,10 @@ func (a *App) activityView() {
 		case a.finding:
 			ui.Spinner().Style(style.FontSize(11))
 			ui.Text(a.findingLabel).Style(style.FontSize(12), style.TextColor(colors().Muted), style.SingleLine(true), style.Ellipsis("…"))
-		case a.task != nil && a.task.status == "taskRunning":
+		case a.taskCoordinator.isRunning():
+			run := a.taskCoordinator.current()
 			ui.Spinner().Style(style.FontSize(11))
-			ui.Text("go "+strings.Join(a.task.kind.Args(), " ")).Style(style.FontSize(12), style.TextColor(colors().Muted), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
+			ui.Text(run.displayTitle()).Style(style.FontSize(12), style.TextColor(colors().Muted), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
 			stop := ui.ButtonBase().Label(taskMessage("tasksStop")).Tooltip(commandLabel("tasks.stop")).Style(style.Padding(0, 2), style.Radius(4), hoverBackground(pillColor))
 			stop.Children(func() { symbolIcon(icons.Stop, 10, colors().Muted) })
 			stop.OnClick(func() {
@@ -552,10 +587,20 @@ func (a *App) activityView() {
 		case state == langserver.Starting:
 			ui.Spinner().Style(style.FontSize(11))
 			ui.Text(locales.MsgStarting()+name+"…").Style(style.FontSize(12), style.TextColor(colors().Muted))
-		case a.watchErr != nil:
-			ui.Text(locales.MsgNotWatchingForChanges()).Style(style.FontSize(12), style.TextColor(colors().Muted)).Tooltip(a.watchErr.Error())
+		case watchFailedNow:
+			ui.Text(ws.toolbarLabel()).Style(style.FontSize(12), style.TextColor(colors().Err), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1)).Tooltip(ws.toolbarTooltip())
+			ui.Button(locales.Retry()).Label(locales.MsgWatchRetryLabel()).Style(style.Padding(0, 6), style.FontSize(11)).OnClick(func() {
+				a.retryFailedWatchers()
+			})
+		case watchHintsNow:
+			ui.Text(ws.toolbarLabel()).Style(style.FontSize(12), style.TextColor(style.RGB(0xff, 0x95, 0x00)), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1)).Tooltip(ws.toolbarTooltip())
 		case state == langserver.Degraded:
-			ui.Text(locales.MsgDegraded()+name).Style(style.FontSize(12), style.TextColor(style.RGB(0xff, 0x95, 0x00))).Tooltip(locales.MsgDegradedExplanation())
+			ui.Text(locales.MsgDegraded()+name).Style(style.FontSize(12), style.TextColor(style.RGB(0xff, 0x95, 0x00)), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.Shrink(1)).Tooltip(locales.MsgDegradedExplanation())
+			if retry != nil {
+				ui.Button(locales.Retry()).Label(locales.MsgRetry()+name).Style(style.Padding(0, 6), style.FontSize(11)).OnClick(func() {
+					retry()
+				})
+			}
 		}
 	})
 }

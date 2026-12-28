@@ -476,14 +476,20 @@ func (a *App) jumpBar(g *group, paneWidth float32) {
 		}
 		if showBytes {
 			label, tip := locales.MsgFileBytes(), locales.MsgShowFileBytes()
-			if g.hexPreview[p] {
+			if g.hexPreview[tab] {
 				label, tip = locales.MsgFileText(), locales.MsgShowFile()
 			}
-			glyphToggle(icons.Hex, label, tip, g.hexPreview[p], false).OnClick(func() {
+			glyphToggle(icons.Hex, label, tip, g.hexPreview[tab], false).OnClick(func() {
 				if g.hexPreview == nil {
 					g.hexPreview = map[string]bool{}
 				}
-				g.hexPreview[p] = !g.hexPreview[p]
+				if g.hexPreview[tab] {
+					delete(g.hexPreview, tab)
+				} else {
+					g.hexPreview[tab] = true
+					delete(g.markdownPreview, p)
+				}
+				a.onTabVisibilityChanged()
 				g.touch()
 			})
 		}
@@ -496,7 +502,10 @@ func (a *App) jumpBar(g *group, paneWidth float32) {
 				a.setFocusedGroup(g)
 				if isMarkdownTab(tab) || g.markdownPreview[p] {
 					delete(g.markdownPreview, p)
+					delete(g.hexPreview, p)
 					a.openIn(g, p, goTo{})
+					a.onTabVisibilityChanged()
+					g.touch()
 				} else {
 					a.openMarkdownTab(g)
 				}

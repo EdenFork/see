@@ -11,8 +11,11 @@
 package mdhtml
 
 import (
+	"container/list"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -34,9 +37,53 @@ type Renderer struct {
 	// LoadImage loads the image at src, on a goroutine of its own. It has
 	// the contract of markdown.Options.LoadImage.
 	LoadImage func(src string) (ui.ImageSource, error)
+	// MaxConcurrentImages caps concurrent image loads across HTML blocks.
+	// Zero uses defaultMaxConcurrentImages.
+	MaxConcurrentImages int
+	// MaxCachedImages caps the number of retained image entries in the LRU.
+	// Zero uses defaultMaxCachedImages.
+	MaxCachedImages int
+	// MaxCachedBytes caps estimated retained image bytes in the LRU.
+	// Zero uses defaultMaxCachedBytes.
+	MaxCachedBytes int64
+	// FailedImageTTL caps how long failed image loads stay cached before
+	// retrying. Zero uses defaultFailedImageTTL.
+	FailedImageTTL time.Duration
 
-	mu     sync.Mutex
-	images map[string]*imageEntry
+	now func() time.Time
+
+	mu          sync.Mutex
+	gen         uint64
+	images      map[string]*list.Element
+	lru         *list.List
+	cachedBytes int64
+	queue       []queuedImageLoad
+	active      int
+	detailsOpen map[string]bool
+}
+
+func (r *Renderer) detailsOpenState(key string, initial bool) bool {
+	if r == nil || key == "" {
+		return initial
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if open, ok := r.detailsOpen[key]; ok {
+		return open
+	}
+	return initial
+}
+
+func (r *Renderer) setDetailsOpen(key string, open bool) {
+	if r == nil || key == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.detailsOpen == nil {
+		r.detailsOpen = map[string]bool{}
+	}
+	r.detailsOpen[key] = open
 }
 
 // Doc is a Markdown source prepared for one view: its HTML blocks that
@@ -46,9 +93,21 @@ type Doc struct {
 	r       *Renderer
 	src     string
 	regions map[string]*region
+	scope   string
 	// align is how a Markdown container aligns what it holds, for the
 	// Markdown blocks rendered natively (image paragraphs); zero is Start.
-	align style.Alignment
+	align       style.Alignment
+	detailsSeen map[string]int
+}
+
+func (d *Doc) nextDetailsKey(scope, label string) string {
+	if d.detailsSeen == nil {
+		d.detailsSeen = map[string]int{}
+	}
+	base := d.scope + "\x00" + scope + "\x00" + label
+	idx := d.detailsSeen[base]
+	d.detailsSeen[base] = idx + 1
+	return base + "#" + strconv.Itoa(idx)
 }
 
 // Source returns the Markdown source to give the view: the document's own,

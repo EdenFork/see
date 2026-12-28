@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code_changed: ${{ steps.filter.outputs.code_changed }}
+      macos_needed: ${{ steps.filter.outputs.macos_needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,15 +28,25 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            echo "macos_needed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           base="origin/${{ github.base_ref }}"
           changed=$(git diff --name-only "$base"...HEAD)
-          code=$(printf '%s\n' "$changed" | grep -Ev '^(docs/|website/|\.github/ISSUE_TEMPLATE/|LICENSE$|SECURITY\.md$|README.*\.md$|CHANGELOG\.md$|.*\.md$)' || true)
+          code="$({
+            printf '%s\n' "$changed" | grep -Fx 'CHANGELOG.md' || true
+            printf '%s\n' "$changed" | grep -Ev '^(docs/|website/|\.github/ISSUE_TEMPLATE/|LICENSE$|SECURITY\.md$|README.*\.md$|.*\.md$)' || true
+          } | sed '/^$/d')"
           if [ -n "$code" ]; then
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          macos_hits="$(printf '%s\n' "$changed" | grep -E '(_darwin(_test)?\.go$|_other(_test)?\.go$|^internal/(platform|atomicfile)/|^(go\.mod|go\.sum|mygo\.json)$|^scripts/(verify\.sh|release/|canary/)|^\.github/workflows/test\.yml$)' || true)"
+          if [ -n "$macos_hits" ]; then
+            echo "macos_needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos_needed=false" >> "$GITHUB_OUTPUT"
           fi
 
   behavior:
@@ -47,28 +58,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ (needs.changes.outputs.macos_needed == 'true' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest","windows-latest"]') }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - id: setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install GTK 4
+      - name: Cache gopls
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/go/bin
+          key: gopls-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-v0.24.0
+      - name: Install Linux system packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev ripgrep
       - name: Install integration tools
         run: |
           if ! command -v rg >/dev/null; then
             case "$RUNNER_OS" in
-              Linux) sudo apt-get update && sudo apt-get install -y ripgrep ;;
               macOS) brew install ripgrep ;;
               Windows) choco install ripgrep --yes --no-progress ;;
             esac
           fi
-          go install golang.org/x/tools/gopls@v0.24.0
+          if ! command -v gopls >/dev/null; then
+            go install golang.org/x/tools/gopls@v0.24.0
+          fi
       - name: Verify formatting, arch guards, i18n matrix, behavior and contracts
         env:
           # gopls rejects Windows 8.3 aliases in the default user temp path.
@@ -76,16 +94,13 @@ jobs:
           TEMP: ${{ runner.temp }}
           # Linux runs verifyapp -race in the dedicated step below to avoid duplicating it.
           SEE_SKIP_VERIFYAPP: ${{ runner.os == 'Linux' && '1' || '0' }}
-        run: |
-          go test -count=1 ./internal/arch ./locales
-          go tool mygo vet .
-          ./scripts/verify.sh
+        run: ./scripts/verify.sh
       - name: Check all packages with race detector
         if: runner.os == 'Linux'
         run: |
           export SEE_RG="$(command -v rg)"
           export SEE_GOPLS="$(command -v gopls)"
-          CGO_ENABLED=1 go run ./scripts/verifyapp -race
+          CGO_ENABLED=1 go run ./scripts/verifyapp -race -skip=see/internal/arch,see/locales,see/scripts/perfbench
 
   ci:
     name: CI

@@ -121,7 +121,7 @@ func (a *App) problemLocations() []problemLocation {
 		return query == "" || strings.Contains(strings.ToLower(a.workspacePath(path)+" "+message+" "+source), query)
 	}
 	for path, d := range a.docs {
-		if !currentProblemBuffer(d) || !a.withinWorkspace(path) {
+		if !a.currentProblemBuffer(d) || !a.withinWorkspace(path) {
 			continue
 		}
 		for i, diagnostic := range d.diagnostics {
@@ -187,8 +187,23 @@ func problemGroupsByFile(locations []problemLocation) problemGroups {
 	return files
 }
 
-func currentProblemBuffer(d *doc) bool {
-	return d != nil && d.buf != nil && !d.gone && d.diagnostics != nil && d.diagnosticVersion == d.buf.Version()
+func (a *App) currentProblemBuffer(d *doc) bool {
+	if d == nil || d.buf == nil || d.gone || d.diagnostics == nil || d.diagnosticVersion != d.buf.Version() {
+		return false
+	}
+	if d.diagnosticServer != nil {
+		if a.diagnosticsServerFor(d.path) != d.diagnosticServer || d.diagnosticServer.Current() != d.diagnosticClient {
+			return false
+		}
+		state, _ := d.diagnosticServer.Status()
+		return state != langserver.Failed && state != langserver.Stopping
+	}
+	if m := a.diagnosticsServerFor(d.path); m != nil {
+		if state, _ := m.Status(); state == langserver.Failed || state == langserver.Stopping {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) currentDiskProblems(path string, report *diskProblems) bool {
@@ -196,16 +211,18 @@ func (a *App) currentDiskProblems(path string, report *diskProblems) bool {
 		return false
 	}
 	d := a.docs[path]
-	return d == nil || (!d.gone && !currentProblemBuffer(d) && (d.buf == nil || !d.buf.Modified()))
+	return d == nil || (!d.gone && !a.currentProblemBuffer(d) && (d.buf == nil || !d.buf.Modified()))
 }
 
 func (a *App) openProblem(p problemLocation) {
 	d := a.docs[p.path]
 	if p.disk != nil {
 		if a.problems.disk[p.path] != p.disk || !a.currentDiskProblems(p.path, p.disk) {
+			a.problems.refreshView()
 			return
 		}
-	} else if !currentProblemBuffer(d) || d.diagnosticVersion != p.version || !slices.Contains(d.diagnostics, p.diagnostic) {
+	} else if !a.currentProblemBuffer(d) || d.diagnosticVersion != p.version || !slices.Contains(d.diagnostics, p.diagnostic) {
+		a.problems.refreshView()
 		return
 	}
 	if here, ok := a.here(); ok {
@@ -248,6 +265,7 @@ func (a *App) previewProblem(p problemLocation) bool {
 	}
 	a.cancelNav()
 	st.GoTo(clampPos(d.buf, p.pos))
+	st.Refresh()
 	d.previewOpened = true
 	a.activateIn(g, path)
 	a.focusPreview = ""
@@ -441,37 +459,73 @@ func (a *App) problemsNavigator() {
 	if !a.problems.initialized {
 		a.problems.init()
 	}
-	var visible []problemLocation
+	a.filter.initView()
 	ui.Column().Style(s.Width(s.Fill), s.Padding(navigatorContentTop, 10), s.Gap(6)).Children(func() {
 		ui.SearchField(a.problems.input).OnChange(func() { a.problems.setQuery(a.problems.input.Peek()) }).Placeholder(problemText("filterProblems")).Label(problemText("filterProblems")).Style(s.Width(s.Fill))
 		ui.Text(problemText("problemsProject")).Style(s.FontSize(11), s.TextColor(mutedColor), s.Width(s.Fill))
 	})
-	ui.Dynamic(func() {
+	type problemsSnapshot struct {
+		root      string
+		trusted   bool
+		starting  bool
+		query     string
+		locations []problemLocation
+	}
+	results := ui.NewSignal((*problemGroups)(nil))
+	ui.WatchFunc(func() problemsSnapshot {
 		a.problems.input.Get()
 		a.problems.revision.Get()
-		a.problemResults()
-	})
-	ui.OnFrame(func(ui.Frame) bool {
-		next := a.problemLocations()
-		if !slices.Equal(visible, next) {
-			visible = next
-			if a.problems.seen == nil {
-				a.problems.seen = map[string]bool{}
-			}
-			for _, row := range next {
-				if !a.problems.seen[row.path] {
-					a.problems.seen[row.path] = true
-					a.problems.expanded.Add(problemKey{path: row.path, item: -1})
-				}
-			}
-			a.problems.refreshView()
+		a.trustSignal().Get()
+		a.workspace.Get()
+		a.filter.revision.Get()
+		if a.layout != nil {
+			a.layout.revisionSignal().Get()
 		}
-		return true
+		for _, g := range a.groups() {
+			g.revisionSignal().Get()
+		}
+		for _, d := range a.docs {
+			if d != nil {
+				d.diagnosticsRevision().Get()
+				d.bufVersionSignal().Get()
+				d.diskStatusSignal().Get()
+			}
+		}
+		return problemsSnapshot{
+			root:      a.root,
+			trusted:   a.workspaceTrusted(),
+			starting:  a.problems.starting > 0,
+			query:     a.problems.query,
+			locations: a.problemLocations(),
+		}
+	}, func(next, _ problemsSnapshot) {
+		if a.problems.seen == nil {
+			a.problems.seen = map[string]bool{}
+		}
+		for _, row := range next.locations {
+			if !a.problems.seen[row.path] {
+				a.problems.seen[row.path] = true
+				a.problems.expanded.Add(problemKey{path: row.path, item: -1})
+			}
+		}
+		groups := problemGroupsByFile(next.locations)
+		results.Set(&groups)
+	}, func(prev, next problemsSnapshot) bool {
+		return prev.root == next.root &&
+			prev.trusted == next.trusted &&
+			prev.starting == next.starting &&
+			prev.query == next.query &&
+			slices.Equal(prev.locations, next.locations)
+	})
+	ui.Dynamic(func() {
+		if groups := results.Get(); groups != nil {
+			a.problemResults(*groups)
+		}
 	})
 }
 
-func (a *App) problemResults() {
-	a.problemGroups = problemGroupsByFile(a.problemLocations())
+func (a *App) problemResults(groups problemGroups) {
+	a.problemGroups = groups
 	if len(a.problemGroups.files) == 0 {
 		if a.root != "" && !a.workspaceTrusted() {
 			ui.Column().Style(s.Padding(6, 10), s.Gap(6)).Children(func() {

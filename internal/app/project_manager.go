@@ -45,6 +45,16 @@ func applyEditorPrefsToProjects(projects []*projectWindow) {
 	}
 }
 
+func broadcastConfigReloadToProjects(projects []*projectWindow, diff configReloadDiff) {
+	for _, project := range projects {
+		if project == nil || project.app == nil || (project.win != nil && project.win.IsDestroyed()) {
+			continue
+		}
+		app := project.app
+		app.post.Post(func() { app.applyConfigReloadWindow(diff) })
+	}
+}
+
 // approveProjectQuit asks each window with unsaved files before quitting.
 func approveProjectQuit(projects []*projectWindow, done func()) {
 	approved := make(map[*doc]uint64)

@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"see/internal/cli"
 	"see/internal/config"
 	"see/internal/datadir"
@@ -41,24 +39,6 @@ func isolateTestDataDir(t *testing.T) {
 		Cache:    filepath.Join(base, "cache"),
 	}))
 }
-
-type fakeProjectWindowHost struct {
-	shown     bool
-	focused   bool
-	destroyed bool
-	updates   int
-}
-
-func (f *fakeProjectWindowHost) Show()  { f.shown = true }
-func (f *fakeProjectWindowHost) Focus() { f.focused = true }
-func (f *fakeProjectWindowHost) Update(fn func()) {
-	f.updates++
-	if fn != nil {
-		fn()
-	}
-}
-func (f *fakeProjectWindowHost) IsDestroyed() bool         { return f.destroyed }
-func (f *fakeProjectWindowHost) SetVibrancy(mygo.Vibrancy) {}
 
 func startWaitTestServer(t *testing.T, coord *WaitCoordinator, onOpen func(sessionID string, req ipc.OpenPayload)) (string, *ipc.Server) {
 	t.Helper()
@@ -396,6 +376,8 @@ func TestIPCRoutingActiveWindowMultiTargetOrderAndCanonicalRoots(t *testing.T) {
 	cfg.SetBetaEnabled(config.BetaMultiRootWorkspaces, true)
 	hPrimary := newHarnessWithConfig(t, rootA, cfg)
 	hChild := newHarnessWithConfig(t, rootB, cfg)
+	t.Cleanup(hPrimary.a.localHistoryWrites.Wait)
+	t.Cleanup(hChild.a.localHistoryWrites.Wait)
 	coord := NewWaitCoordinator(nil)
 	hPrimary.a.waitCoord = coord
 	hChild.a.waitCoord = coord
@@ -415,6 +397,7 @@ func TestIPCRoutingActiveWindowMultiTargetOrderAndCanonicalRoots(t *testing.T) {
 		openProject: func(path string, forceNew bool) *projectWindow {
 			openedProjects = append(openedProjects, path)
 			hNew := newHarnessWithConfig(t, path, cfg)
+			t.Cleanup(hNew.a.localHistoryWrites.Wait)
 			hNew.a.waitCoord = coord
 			pw := &projectWindow{app: hNew.a, win: &fakeProjectWindowHost{}}
 			projects = append(projects, pw)
@@ -433,6 +416,7 @@ func TestIPCRoutingActiveWindowMultiTargetOrderAndCanonicalRoots(t *testing.T) {
 	if len(hChild.a.workspaceFolders) != 2 || len(hPrimary.a.workspaceFolders) != 1 {
 		t.Fatalf("--add modified wrong window: primary=%d child=%d", len(hPrimary.a.workspaceFolders), len(hChild.a.workspaceFolders))
 	}
+	hChild.settle(func() bool { d := hChild.a.dirs[extraDir]; return d != nil && d.loaded })
 
 	// 2. --diff routes to active (child).
 	target = routeIPCRequest(ctx, "", cli.Request{
@@ -453,6 +437,7 @@ func TestIPCRoutingActiveWindowMultiTargetOrderAndCanonicalRoots(t *testing.T) {
 
 	// 4. Multi-target [file, dir] opens dir BEFORE file so file is not wiped.
 	hOrder := newHarness(t, "")
+	t.Cleanup(hOrder.a.localHistoryWrites.Wait)
 	fA := filepath.Join(rootA, "a.go")
 	handles := hOrder.a.openRequest(cli.Request{
 		Targets: []cli.TargetSpec{
@@ -463,9 +448,15 @@ func TestIPCRoutingActiveWindowMultiTargetOrderAndCanonicalRoots(t *testing.T) {
 	if len(handles) != 1 || hOrder.a.root != rootA || hOrder.a.docs[fA] == nil {
 		t.Fatalf("multi-target [file, dir] wiped file: root=%q doc=%v handles=%v", hOrder.a.root, hOrder.a.docs[fA], handles)
 	}
+	hOrder.settle(func() bool {
+		dir := hOrder.a.dirs[rootA]
+		doc := hOrder.a.docs[fA]
+		return dir != nil && dir.loaded && doc != nil && !doc.loading
+	})
 
 	// 5. openCLITarget with dirty standalone doc in folderless window does not drop target file.
 	hStandalone := newHarness(t, "")
+	t.Cleanup(hStandalone.a.localHistoryWrites.Wait)
 	hStandalone.a.newFile()
 	for _, d := range hStandalone.a.docs {
 		d.buf.Set("dirty standalone\n")
@@ -474,6 +465,7 @@ func TestIPCRoutingActiveWindowMultiTargetOrderAndCanonicalRoots(t *testing.T) {
 	if id == 0 || hStandalone.a.docs[fA] == nil {
 		t.Fatalf("openCLITarget dropped target file with dirty standalone doc: id=%v doc=%v", id, hStandalone.a.docs[fA])
 	}
+	hStandalone.settle(func() bool { doc := hStandalone.a.docs[fA]; return doc != nil && !doc.loading })
 }
 
 func TestFolderlessPrimaryCloseAndWelcomeCloseGuard(t *testing.T) {

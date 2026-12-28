@@ -68,6 +68,7 @@ func (a *App) diagnosticsHandler(gen int) langserver.DiagnosticsHandler {
 				return
 			}
 			d.diagnostics, d.diagnosticVersion = out, report.Buffer.Version()
+			d.diagnosticServer, d.diagnosticClient = m, report.Client
 			d.notifyDiagnostics()
 			bumpGitView(d.blameRevision)
 			a.problems.refreshView()
@@ -158,5 +159,6 @@ func (a *App) goToProblem(dir int) {
 	}
 	a.cancelNav()
 	st.GoTo(d.buf.Pos(next))
+	st.Refresh()
 	a.focusEditor = st
 }

@@ -271,7 +271,7 @@ func (a *App) selectGitRepository(root string) {
 	if a.jumpDate.visible != nil {
 		a.jumpDate.visible.Set(false)
 	}
-	a.git.resolvingPath = ""
+	a.clearConflictSaveLocks()
 	a.jumpDate = jumpToDate{visible: a.jumpDate.visible}
 	a.setGitRoot(root, a.gitDirIdentityFor(root))
 	a.git.changesScroll = nil // the new repository's Changes list starts at its top
@@ -552,7 +552,7 @@ func (a *App) cherryPick(cm git.Commit) {
 				a.flash(locales.GitCherryPicked(cm.Short))
 				a.revealLogCommit(head)
 			}
-			if !a.watching {
+			if !a.watchers.isWorkspaceHealthy() {
 				a.refreshAll()
 			} else {
 				a.refreshGit()

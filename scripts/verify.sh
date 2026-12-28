@@ -33,13 +33,15 @@ CGO_ENABLED=0 go run ./scripts/perfbench -suite quick -json >/dev/null
 
 if [[ "${SEE_SKIP_VERIFYAPP:-0}" != "1" ]]; then
   if [[ "${OS:-}" != "Windows_NT" ]]; then
-    CGO_ENABLED=1 go run ./scripts/verifyapp -race
+    CGO_ENABLED=1 go run ./scripts/verifyapp -race -skip=see/internal/arch,see/locales,see/scripts/perfbench
   else
-    CGO_ENABLED=0 go run ./scripts/verifyapp
+    CGO_ENABLED=0 go run ./scripts/verifyapp -skip=see/internal/arch,see/locales,see/scripts/perfbench
   fi
 fi
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
+GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build ./...
 
 # Release-body and release-asset fixtures execute POSIX shell scripts directly.
 if [[ "${OS:-}" != "Windows_NT" ]]; then

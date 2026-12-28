@@ -2,7 +2,6 @@ package app
 
 import (
 	"strconv"
-	"strings"
 
 	"see/internal/safego"
 	"see/locales"
@@ -16,10 +15,6 @@ import (
 // found incoming commits. A task and a fetch stay quiet while this app's
 // window has the keyboard; a terminal turns its bell into a toast there,
 // since an agent's finish would otherwise be lost.
-
-// notifyFocused reports whether this app's window has the keyboard. It is
-// the host's Focused in the app; tests set the focus they want.
-var notifyFocused = func(a *App) bool { return a.host.Focused() }
 
 // notifySend shows a notification; it is mygo.NewNotification + Show in
 // the app, so tests see what would reach the desktop. Show runs off the
@@ -46,7 +41,7 @@ var (
 // notify shows a notification, and bounces the Dock icon when the user
 // asked for it, while the window is unfocused.
 func (a *App) notify(title, body string) {
-	if notifyFocused(a) {
+	if a.host.Focused() {
 		return
 	}
 	a.sendNotification(title, body, !a.cfg.NotifySound)
@@ -73,7 +68,7 @@ func (a *App) notifyTaskDone(run *taskRun) {
 		run.status == "taskSucceeded" && !a.cfg.NotifyDone {
 		return
 	}
-	body := "go " + strings.Join(run.kind.Args(), " ") + " — " + taskMessage(run.status)
+	body := run.displayTitle() + " — " + taskMessage(run.status)
 	a.notify(appName(), body)
 }
 
@@ -104,7 +99,7 @@ func (a *App) notifyPaneTerminal(p *termPane, title, body string) {
 func (a *App) notifyTerminalFrom(id, title, body string, agent bool) {
 	// One focus read decides the branch: notify re-reads it and can return
 	// when the window gains the keyboard in between, dropping the event.
-	focused := notifyFocused(a)
+	focused := a.host.Focused()
 	if !focused && !agent && !a.cfg.NotifyWaiting {
 		return
 	}
@@ -136,7 +131,7 @@ func (a *App) notifyIncoming(behind int) {
 		return
 	}
 	a.git.notifiedBehind = behind
-	if notifyFocused(a) {
+	if a.host.Focused() {
 		return
 	}
 	if a.cfg.DockBadge {

@@ -289,6 +289,7 @@ func (a *App) pinInspector() {
 	bumpGitView(in.contentRev)
 	if !in.pinned {
 		in.hasSubject = false
+		a.followInspector()
 	}
 }
 
@@ -337,10 +338,40 @@ func (a *App) rightSidebarView() {
 	if in.scroll == nil {
 		in.scroll = ui.NewScrollState()
 	}
-	ui.OnFrame(func(ui.Frame) bool {
+	ui.Effect(func() {
+		if a.rightSidebarLayoutRev != nil {
+			a.rightSidebarLayoutRev.Get()
+		}
+		a.workspace.Get()
+		a.trustSignal().Get()
+		a.trustGenSignal().Get()
+		a.focusSignal().Get()
+		if a.layout != nil {
+			a.layout.revisionSignal().Get()
+		}
+		if a.focus != nil {
+			a.focus.revisionSignal().Get()
+		}
+		a.activitySignal().Get()
+		if _, st := a.inspectorTarget(); st != nil {
+			st.Version()
+		}
 		a.followInspector()
+	})
+	ui.Effect(func() {
+		if a.rightSidebarLayoutRev != nil {
+			a.rightSidebarLayoutRev.Get()
+		}
+		a.workspace.Get()
+		a.focusSignal().Get()
+		if a.layout != nil {
+			a.layout.revisionSignal().Get()
+		}
+		if a.focus != nil {
+			a.focus.revisionSignal().Get()
+		}
+		a.gitViewRevision().Get()
 		a.syncInspectorFilePage()
-		return true
 	})
 	pane := ui.Column().Style(
 		style.Width(style.Fill),
@@ -471,11 +502,12 @@ func (a *App) inspectorBody() {
 		// Symbol help needs the servers; the editor's banner already
 		// explains what they may do, so the pane carries only the decision
 		// and its button rather than repeating the detail.
+		btnStyle := smallPushButtonStyle()
 		ui.Column().Style(style.Width(style.Fill), style.Gap(8), style.Padding(10, 12)).Children(func() {
 			ui.Text(a.trustBannerLead()).Style(style.FontSize(12), style.FontWeight(600), style.Width(style.Fill))
-			ui.Row().Style(style.Gap(8)).Children(func() {
-				ui.Button(a.trustButtonLabel()).OnClick(a.trust)
-				ui.Button(locales.NotNow()).OnClick(a.dismissTrust)
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.PrimaryButton(a.trustButtonLabel()).Style(btnStyle).OnClick(a.trust)
+				ui.Button(locales.NotNow()).Style(btnStyle).OnClick(a.dismissTrust)
 			})
 		})
 	case !in.hasSubject:
@@ -680,6 +712,7 @@ func (a *App) inspectorAction(kind string) {
 	if st != nil && in.subject.doc.buf != nil {
 		pos := st.Buffer.Pos(min(offset, st.Buffer.Len()))
 		st.GoTo(pos)
+		st.Refresh()
 	}
 	a.observeFocusedGroup(g)
 	switch kind {

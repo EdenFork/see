@@ -64,15 +64,12 @@ func (a *App) restartSwiftLSP() {
 		m = languages.NewConfiguredServer(spec, a.root, folders, func(s langserver.State, err error) {
 			a.post.Post(func() {
 				if a.gen == gen && a.serverEpoch == epoch && a.customLSPs[idx] == m {
-					a.customStates[idx] = struct {
-						state langserver.State
-						err   error
-					}{s, err}
-					a.serverStateLog(name, s, err)
+					a.onServerState(m, name, s, err, true)
 				}
 			})
 		}, a.diagnosticsHandler(gen), a.serverLog(name))
 		a.customLSPs[idx] = m
+		a.serverEpochSignal(m)
 		a.wireApplyEdit(m)
 		a.openServerDocuments(m)
 		return
@@ -87,12 +84,12 @@ func (a *App) restartSwiftLSP() {
 	m = languages.NewSwiftServer(a.root, folders, func(s langserver.State, err error) {
 		a.post.Post(func() {
 			if a.gen == gen && a.serverEpoch == epoch && a.swiftLSP == m {
-				a.swiftState, a.swiftErr = s, err
-				a.serverStateLog("sourcekit-lsp", s, err)
+				a.onServerState(m, "sourcekit-lsp", s, err, true)
 			}
 		})
 	}, a.diagnosticsHandler(gen), a.serverLog("sourcekit-lsp"))
 	a.swiftLSP = m
+	a.serverEpochSignal(m)
 	a.wireApplyEdit(m)
 	a.openServerDocuments(m)
 }

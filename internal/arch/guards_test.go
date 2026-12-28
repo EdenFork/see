@@ -26,7 +26,6 @@ var allowedInternalDeps = map[string][]string{
 	"see/internal/diffview":          nil,
 	"see/internal/doccomment":        nil,
 	"see/internal/encoding":          nil,
-	"see/internal/filekind":          nil,
 	"see/internal/filenesting":       nil,
 	"see/internal/fileobs":           nil,
 	"see/internal/mdhtml":            {"see/internal/safego"},
@@ -39,18 +38,18 @@ var allowedInternalDeps = map[string][]string{
 	"see/internal/syntaxhl":          nil,
 	"see/internal/testutil":          nil,
 	"see/internal/testutil/randhist": nil,
+	"see/internal/theme":             nil,
 	"see/internal/uiguard":           nil,
 	"see/internal/uri":               nil,
 
 	// Layer 1 adapters & primitives
 	"see/internal/grammar":    {"see/internal/safego"},
-	"see/internal/logs":       {"see/internal/safego"},
+	"see/internal/logs":       {"see/internal/proc", "see/internal/safego"},
 	"see/internal/proc":       {"see/internal/operr", "see/internal/safego", "see/internal/uiguard", "see/internal/workspace"},
 	"see/internal/rangeio":    {"see/internal/uiguard"},
 	"see/internal/workspace":  {"see/internal/uri"},
 	"see/internal/datadir":    {"see/internal/atomicfile", "see/internal/workspace"},
 	"see/internal/treefilter": {"see/internal/workspace"},
-	"see/internal/theme":      {"see/internal/atomicfile", "see/internal/workspace"},
 
 	// Layer 2 storage, IPC, search, VCS & formatters
 	"see/internal/approval":     {"see/internal/atomicfile", "see/internal/datadir"},
@@ -66,19 +65,25 @@ var allowedInternalDeps = map[string][]string{
 	"see/internal/prreview":     {"see/internal/proc", "see/internal/safego"},
 	"see/internal/reviewstate":  {"see/internal/atomicfile", "see/internal/datadir"},
 	"see/internal/search":       {"see/internal/encoding", "see/internal/proc", "see/internal/safego", "see/internal/workspace"},
-	"see/internal/secrets":      {"see/internal/atomicfile", "see/internal/datadir"},
 	"see/internal/shellpath":    {"see/internal/proc", "see/internal/safego"},
 	"see/internal/wakatime":     {"see/internal/datadir", "see/internal/proc", "see/internal/safego"},
 
 	// Layer 3 domain orchestrators
 	"see/internal/cli":        {"see/internal/datadir", "see/internal/ipc", "see/internal/proc", "see/internal/safego", "see/internal/workspace"},
-	"see/internal/extensions": {"see/internal/config", "see/internal/proc", "see/internal/secrets", "see/internal/workspace"},
 	"see/internal/langserver": {"see/internal/lsp", "see/internal/operr", "see/internal/safego", "see/internal/uri"},
 	"see/internal/languages":  {"see/internal/config", "see/internal/datadir", "see/internal/langserver", "see/internal/lsp", "see/internal/proc", "see/internal/shellpath", "see/internal/uri", "see/internal/workspace"},
 	"see/internal/modal":      {"see/internal/config"},
 	"see/internal/staticnav":  {"see/internal/encoding", "see/internal/lsp", "see/internal/safego", "see/internal/workspace"},
 	"see/internal/tasks":      {"see/internal/approval", "see/internal/operr", "see/internal/proc"},
 	"see/internal/updater":    {"see/internal/proc"},
+
+	// E2E backbone tooling packages
+	"see/internal/e2e":            {"see/internal/e2e/automation", "see/internal/e2e/evidence", "see/internal/e2e/process", "see/internal/e2e/video"},
+	"see/internal/e2e/automation": nil,
+	"see/internal/e2e/evidence":   nil,
+	"see/internal/e2e/ops":        {"see/internal/atomicfile", "see/internal/e2e", "see/internal/e2e/automation", "see/internal/e2e/evidence", "see/internal/e2e/process", "see/internal/e2e/video", "see/internal/git", "see/internal/proc"},
+	"see/internal/e2e/process":    {"see/internal/e2e/automation", "see/internal/e2e/evidence", "see/internal/proc", "see/internal/safego"},
+	"see/internal/e2e/video":      {"see/internal/e2e/automation", "see/internal/e2e/evidence", "see/internal/proc", "see/internal/safego"},
 
 	// Layer 4 top-level composition (app sits strictly at top)
 	"see/internal/app": {
@@ -90,11 +95,8 @@ var allowedInternalDeps = map[string][]string{
 		"see/internal/colorliteral",
 		"see/internal/config",
 		"see/internal/datadir",
-		"see/internal/diffview",
 		"see/internal/doccomment",
 		"see/internal/encoding",
-		"see/internal/extensions",
-		"see/internal/filekind",
 		"see/internal/filenesting",
 		"see/internal/fileobs",
 		"see/internal/formatter",
@@ -121,7 +123,6 @@ var allowedInternalDeps = map[string][]string{
 		"see/internal/reviewstate",
 		"see/internal/safego",
 		"see/internal/search",
-		"see/internal/secrets",
 		"see/internal/shellpath",
 		"see/internal/staticnav",
 		"see/internal/syntaxhl",
@@ -249,15 +250,14 @@ func TestNoRawConfigOrStateWritesAndPrefixNormalization(t *testing.T) {
 }
 
 var legacyFileLineCaps = map[string]int{
-	"internal/app/app.go":         3160,
-	"internal/app/settings.go":    2590,
-	"internal/app/git.go":         2000,
-	"internal/modal/modal.go":     1860,
-	"internal/app/git_test.go":    1830,
-	"internal/app/find.go":        1560,
-	"internal/search/matcher.go":  1260,
-	"internal/app/editor_area.go": 1240,
-	"internal/lsp/client.go":      1230,
+	"internal/app/app.go":        3160,
+	"internal/app/settings.go":   2590,
+	"internal/app/git.go":        2000,
+	"internal/modal/modal.go":    1860,
+	"internal/app/git_test.go":   1830,
+	"internal/app/find.go":       1560,
+	"internal/search/matcher.go": 1260,
+	"internal/lsp/client.go":     1230,
 }
 
 func TestGoFileSizeBudget(t *testing.T) {
@@ -333,9 +333,6 @@ func TestCISyncGuards(t *testing.T) {
 	}
 	for _, needle := range []string{
 		"name: CI",
-		"./internal/arch",
-		"./locales",
-		"mygo vet",
 		"-race",
 		"./scripts/verify.sh",
 	} {

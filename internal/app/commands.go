@@ -65,7 +65,7 @@ func commandsFor(goos string) []command {
 		{"problem.next", "Next Problem", "", "F8", 0, ui.KeyF8, func(a *App) { a.goToProblem(1) }},
 		{"problem.previous", "Previous Problem", "Shift+", "F8", ui.Shift, ui.KeyF8, func(a *App) { a.goToProblem(-1) }},
 		{"line.goto", "Go to Line", "Ctrl+", "G", ui.Ctrl, ui.KeyG, func(a *App) {
-			if a.activeEditor() != nil {
+			if a.canGoToLine() {
 				a.openQuickPanel(":")
 			}
 		}},
@@ -163,7 +163,7 @@ func commandsFor(goos string) []command {
 		{"go.test", "Go: Test Workspace", "", "", 0, 0, func(a *App) { a.runGoTask(tasks.Test) }},
 		{"tasks.show", "Tasks: Show", "", "", 0, 0, func(a *App) { a.showTasks() }},
 		{"tasks.stop", "Tasks: Stop", "", "", 0, 0, func(a *App) { a.stopGoTask() }},
-		{"output.show", "Show Output", "", "", 0, 0, func(a *App) { a.term.focus = nil; a.term.setLayout(true, a.term.maximized, panelOutput) }},
+		{"output.show", "Show Output", "", "", 0, 0, func(a *App) { a.showPanelView(panelOutput) }},
 		{"terminal.new", "New Terminal", "Ctrl+Shift+", "`", ui.Ctrl | ui.Shift, ui.KeyBackquote, func(a *App) { a.newTerminalTab() }},
 		{"terminal.splitRight", "Split Terminal Right", "Cmd+", "D", 0, 0, func(a *App) { a.splitTerminal(false) }},
 		{"terminal.splitDown", "Split Terminal Down", "Cmd+Shift+", "D", 0, 0, func(a *App) { a.splitTerminal(true) }},

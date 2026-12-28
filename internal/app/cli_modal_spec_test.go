@@ -17,7 +17,6 @@ import (
 	"see/internal/cli"
 	"see/internal/config"
 	"see/internal/ipc"
-	"see/internal/modal"
 )
 
 func TestCLIModalSpecStatFirstMultiTargetCreatableMergeAndWait(t *testing.T) {
@@ -224,7 +223,7 @@ func TestCLIModalSpecStreamingStdinUTF8AndCancel(t *testing.T) {
 	}
 }
 
-func TestCLIModalSpecEditorOnInputZeroCostMacrosIMEAndPanels(t *testing.T) {
+func TestCLIModalSpecEditorOnInputZeroCostIMEAndPanels(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"code.go": "alpha beta gamma\nline2\nline3\n",
 	})
@@ -234,8 +233,8 @@ func TestCLIModalSpecEditorOnInputZeroCostMacrosIMEAndPanels(t *testing.T) {
 	dOff := hOff.a.openFile(filepath.Join(root, "code.go"), nil)
 	hOff.settle(func() bool { return hOff.a.focus.eds[dOff.path] != nil })
 	stOff := hOff.a.focus.eds[dOff.path]
-	if hOff.a.modalEngine != nil || stOff.NoInputMethod || stOff.CursorShape != editor.CursorBar {
-		t.Fatalf("disabled modal initialized engine or changed editor state: eng=%v noIME=%v shape=%v", hOff.a.modalEngine != nil, stOff.NoInputMethod, stOff.CursorShape)
+	if hOff.a.modal.store != nil || len(hOff.a.focus.modalSessions) != 0 || stOff.NoInputMethod || stOff.CursorShape != editor.CursorBar {
+		t.Fatalf("disabled modal initialized store/session or changed editor state: store=%v sessions=%d noIME=%v shape=%v", hOff.a.modal.store != nil, len(hOff.a.focus.modalSessions), stOff.NoInputMethod, stOff.CursorShape)
 	}
 	if hOff.a.modalEditorInput(hOff.a.focus, dOff, stOff, editor.InputEvent{Kind: editor.InputText, Text: "x"}) {
 		t.Fatal("disabled modal consumed key input")
@@ -252,9 +251,8 @@ func TestCLIModalSpecEditorOnInputZeroCostMacrosIMEAndPanels(t *testing.T) {
 	}
 
 	// Send Normal mode IME-scrambled Cyrillic 'о' with physical HID 'j' (0x0D) -> moves to line 2.
-	if !st.OnInput(editor.InputEvent{Kind: editor.InputKeyDown, Code: ui.CodeKeyJ}) {
-		// KeyDown stores physical code; Text carries Cyrillic rune
-	}
+	// KeyDown records physical HID code; Text carries the Cyrillic rune.
+	st.OnInput(editor.InputEvent{Kind: editor.InputKeyDown, Code: ui.CodeKeyJ})
 	if !st.OnInput(editor.InputEvent{Kind: editor.InputText, Text: "о"}) {
 		t.Fatal("expected Normal mode physical HID fallback to consume event")
 	}
@@ -288,5 +286,4 @@ func TestCLIModalSpecEditorOnInputZeroCostMacrosIMEAndPanels(t *testing.T) {
 	if out := nav.Handle(true, editor.InputEvent{Kind: editor.InputText, Text: "G"}, 5, &sel); out != PanelNavMoved || sel != 4 {
 		t.Fatalf("PanelModalNavigator G -> sel=%d out=%v", sel, out)
 	}
-	_ = modal.MaxMacroSteps
 }

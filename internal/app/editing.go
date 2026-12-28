@@ -483,9 +483,29 @@ func (a *App) saveUntitled(d *doc, done func(bool)) {
 			}
 			// write is the save's write, its own step so the Retry of a
 			// failed one runs it again, without the dialog another
-			// saveUntitled would show. var, not :=, as the closure
-			// refers to itself in the failure report.
+			// saveUntitled would show. var, not :=, as retry refers to
+			// write and write registers retry in the failure report.
 			var write func()
+			retry := func() {
+				if a.gen != gen || a.docs[d.path] != d || d.buf == nil || d.saving {
+					return
+				}
+				alreadyOpen := a.docs[path]
+				if alreadyOpen == nil && claimed {
+					alreadyOpen = standaloneDocForPath(a, path)
+				}
+				if alreadyOpen != nil {
+					a.fail(locales.MsgThatFileIsAlreadyOpen())
+					return
+				}
+				if claimed && !reserveStandalonePath(a, d, path) {
+					a.host.RevealOpenFile(path)
+					a.fail(locales.MsgThatFileIsAlreadyOpen())
+					return
+				}
+				d.saving = true
+				write()
+			}
 			write = func() {
 				d.saving = true
 				snap := d.buf.Snapshot()
@@ -509,7 +529,7 @@ func (a *App) saveUntitled(d *doc, done func(bool)) {
 							}
 							msg := locales.MsgCouldNotSaveFile() + err.Error()
 							if d.buf != nil {
-								a.failAction(msg, action{locales.Retry(), write})
+								a.failAction(msg, action{locales.Retry(), retry})
 							} else {
 								a.fail(msg)
 							}
@@ -528,6 +548,7 @@ func (a *App) saveUntitled(d *doc, done func(bool)) {
 						expectOnDisk(d)
 						if d.buf.Version() == snap.Version() {
 							d.buf.MarkSaved()
+							d.bufVersionSignal().Notify()
 						} else {
 							a.cacheRecovery(d)
 						}
@@ -538,35 +559,7 @@ func (a *App) saveUntitled(d *doc, done func(bool)) {
 						a.docs[path] = d
 						d.blameKey = ""
 						a.syncBlame(d)
-						for _, g := range a.groups() {
-							for i, p := range g.order {
-								if p == old {
-									g.order[i] = path
-								}
-							}
-							for i, p := range g.mru {
-								if p == old {
-									g.mru[i] = path
-								}
-							}
-							if g.active == old {
-								g.active = path
-							}
-							if g.preview == old {
-								g.preview = path
-							}
-							if st := g.eds[old]; st != nil {
-								delete(g.eds, old)
-								delete(g.minimaps, old)
-								g.eds[path] = st
-								st.Label = d.name
-								a.applyEditorPrefs(st)
-							}
-							if p, ok := g.pending[old]; ok {
-								delete(g.pending, old)
-								g.pending[path] = p
-							}
-						}
+						a.rebindPath(old, path, true, true)
 						if m := a.serverFor(path); m != nil {
 							if a.workspaceTrusted() {
 								wsCtx, docURI := a.wsCtx, d.uri
@@ -716,7 +709,7 @@ func loadedDiskChanged(d *doc, f workspace.File) bool {
 // saveDoc checks the last-read disk contents before writing, streaming directly
 // to avoid duplicating large documents on the UI thread.
 func (a *App) saveDoc(d *doc, overwrite bool) bool {
-	if a.git.resolvingPath != "" && a.git.resolvingPath == d.path {
+	if a.isConflictSaveLocked(d.path) {
 		a.flash(gitConflictText("gitConflictSaving"))
 		return false
 	}
@@ -786,7 +779,7 @@ func (a *App) saveDocAsync(d *doc, overwrite bool, done func(bool)) {
 		finish(false)
 		return
 	}
-	if a.git.resolvingPath != "" && a.git.resolvingPath == d.path {
+	if a.isConflictSaveLocked(d.path) {
 		a.flash(gitConflictText("gitConflictSaving"))
 		finish(false)
 		return
@@ -864,6 +857,9 @@ func (a *App) finishSaveDoc(d *doc, snap editor.Snapshot, writtenObs fileobs.Obs
 	clean := d.buf.Version() == snap.Version()
 	if clean {
 		d.buf.MarkSaved()
+		// Saving changes what readers of the buffer's version show, as the
+		// unsaved-change description: wake them without a new revision.
+		d.bufVersionSignal().Notify()
 	}
 	a.captureCurrentLocalHistory(d)
 	if clean {
@@ -872,8 +868,10 @@ func (a *App) finishSaveDoc(d *doc, snap editor.Snapshot, writtenObs fileobs.Obs
 		a.cacheRecovery(d)
 	}
 	if fi, err := os.Stat(d.path); err == nil {
+		d.size = fi.Size()
 		d.stamp = fileStamp{fi.Size(), fi.ModTime()}
 	}
+	a.onDocumentSaved(d)
 	d.setDiskStatus(false, false)
 	d.blameKey = ""
 	a.syncBlame(d)

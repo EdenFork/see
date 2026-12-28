@@ -15,10 +15,6 @@ import (
 	"see/locales"
 )
 
-func drainPosts(h *harness) {
-	h.settle(func() bool { return len(h.q) == 0 })
-}
-
 func TestLogViewUpdatesLiveAndClears(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -33,7 +29,7 @@ func TestLogViewUpdatesLiveAndClears(t *testing.T) {
 			root := writeTree(t, map[string]string{"a.txt": "text"})
 			h := newHarnessWithConfig(t, root, cfg)
 			h.a.logs.Clear()
-			drainPosts(h)
+			h.drain()
 
 			h.a.term.setLayout(true, false, panelOutput)
 			h.tt.Frame()
@@ -72,7 +68,7 @@ func TestLogViewUpdatesLiveAndClears(t *testing.T) {
 
 func TestLogBurstCoalescesUIPosts(t *testing.T) {
 	h := newHarness(t, "")
-	drainPosts(h)
+	h.drain()
 
 	const burst = 200
 	for range burst {
@@ -88,7 +84,7 @@ func TestLogBurstCoalescesUIPosts(t *testing.T) {
 	}
 
 	wantRev := h.a.logs.Revision()
-	drainPosts(h)
+	h.drain()
 	if got := h.a.logRev.Peek(); got != wantRev {
 		t.Fatalf("logRev = %d, want %d", got, wantRev)
 	}
@@ -104,7 +100,7 @@ func TestFailureToastsRecordToLogsAndDisk(t *testing.T) {
 	h.a.closeLogs()
 	h.a.logs.SetSink(sink)
 	h.a.logs.Clear()
-	drainPosts(h)
+	h.drain()
 
 	h.a.fail("save failed: permission denied")
 	h.a.failAction("push rejected", action{label: "Retry", fn: func() {}})
@@ -182,5 +178,143 @@ func TestDefaultDiskSinkConfinedToLogsDir(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "ERROR  app  "+marker) {
 		t.Fatalf("expected marker %q in %s", marker, logFile)
+	}
+}
+
+func TestMultiWindowSharedLogSinkLifecycle(t *testing.T) {
+	base := t.TempDir()
+	r := datadir.Root{
+		Portable: true,
+		Base:     base,
+		Config:   filepath.Join(base, "config"),
+		Cache:    filepath.Join(base, "cache"),
+	}
+	t.Cleanup(datadir.SetForTest(&r))
+
+	h1 := newHarness(t, "")
+	h2 := newHarness(t, "")
+	h1.a.attachDefaultLogSink()
+	h2.a.attachDefaultLogSink()
+
+	s1, ok := h1.a.logs.Sink().(*logs.SharedFileSink)
+	if !ok {
+		t.Fatalf("window 1 sink = %T, want *logs.SharedFileSink", h1.a.logs.Sink())
+	}
+	s2, ok := h2.a.logs.Sink().(*logs.SharedFileSink)
+	if !ok {
+		t.Fatalf("window 2 sink = %T, want *logs.SharedFileSink", h2.a.logs.Sink())
+	}
+	if s1.Underlying() != s2.Underlying() {
+		t.Fatalf("expected both windows to share one FileSink instance")
+	}
+
+	h1.a.logErrorf("from-window-1")
+	h1.a.closeLogs() // Child window closes; shared sink must remain active for window 2.
+	h2.a.logErrorf("from-window-2-after-child-close")
+	h2.a.closeLogs()
+
+	data, err := os.ReadFile(filepath.Join(r.LogsDir(), "see.log"))
+	if err != nil {
+		t.Fatalf("reading shared see.log: %v", err)
+	}
+	text := string(data)
+	for _, want := range []string{"ERROR  app  from-window-1", "ERROR  app  from-window-2-after-child-close"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("shared see.log missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestAttachDefaultLogSinkSurfacesErrors(t *testing.T) {
+	base := t.TempDir()
+	blockingFile := filepath.Join(base, "cache-is-file")
+	if err := os.WriteFile(blockingFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := datadir.Root{
+		Portable: true,
+		Base:     base,
+		Config:   filepath.Join(base, "config"),
+		Cache:    blockingFile,
+	}
+	t.Cleanup(datadir.SetForTest(&r))
+
+	h := newHarness(t, "")
+	h.a.logs.Clear()
+	h.a.attachDefaultLogSink()
+
+	entries := h.a.logs.Snapshot()
+	found := false
+	for _, e := range entries {
+		if e.Level == slog.LevelWarn && strings.Contains(e.Message, "disk logging unavailable") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected warning entry for sink init failure, got %+v", entries)
+	}
+}
+
+func TestOutputPanelCopyAndOpenLogsToolbar(t *testing.T) {
+	base := t.TempDir()
+	r := datadir.Root{
+		Portable: true,
+		Base:     base,
+		Config:   filepath.Join(base, "config"),
+		Cache:    filepath.Join(base, "cache"),
+	}
+	t.Cleanup(datadir.SetForTest(&r))
+
+	var revealed string
+	prevShow := showLogsFolder
+	showLogsFolder = func(path string) { revealed = path }
+	t.Cleanup(func() { showLogsFolder = prevShow })
+
+	root := writeTree(t, map[string]string{"a.txt": "text"})
+	h := newHarness(t, root)
+	h.a.logs.Clear()
+	h.drain()
+	h.clearFeedback()
+
+	h.a.term.setLayout(true, false, panelOutput)
+	h.a.logs.Add(slog.LevelWarn, "lsp", "API_KEY=super_secret_panel_key Authorization: Bearer secret_bearer_tok")
+	h.settle(func() bool { return h.a.logRev.Peek() == h.a.logs.Revision() })
+
+	// Click Open Logs button and verify it reveals datadir.Root.LogsDir().
+	if err := h.tt.Click(locales.MsgOpenLogs()); err != nil {
+		t.Fatalf("clicking Open Logs button: %v", err)
+	}
+	if revealed != r.LogsDir() {
+		t.Fatalf("Open Logs revealed %q, want %q", revealed, r.LogsDir())
+	}
+
+	// Click Copy button and verify redacted output is copied while in-memory entry stays intact.
+	if err := h.tt.Click(locales.Copy()); err != nil {
+		t.Fatalf("clicking Copy button: %v", err)
+	}
+	copied := h.a.ctx.Clipboard().Text()
+	if strings.Contains(copied, "super_secret_panel_key") || strings.Contains(copied, "secret_bearer_tok") {
+		t.Fatalf("copied Output panel text leaked secret: %q", copied)
+	}
+	if !strings.Contains(copied, "API_KEY=<redacted>") || !strings.Contains(copied, "Bearer <redacted>") {
+		t.Fatalf("copied Output panel text missing redaction markers: %q", copied)
+	}
+	snap := h.a.logs.Snapshot()
+	if len(snap) == 0 || !strings.Contains(snap[0].Message, "super_secret_panel_key") {
+		t.Fatalf("in-memory structured log entry should remain unaltered: %+v", snap)
+	}
+	if len(h.feedback) == 0 || h.feedback[len(h.feedback)-1].kind != feedbackSuccess || h.feedback[len(h.feedback)-1].msg != locales.MsgCopiedOutput() {
+		t.Fatalf("expected success feedback %q, got %+v", locales.MsgCopiedOutput(), h.feedback)
+	}
+
+	// Verify nil-ctx copyOutputLogs reports a failure notice instead of panicking or claiming success.
+	noCtxApp := newApp(&config.Config{})
+	noCtxApp.logs.Add(slog.LevelInfo, "app", "hello")
+	var fb []feedbackEntry
+	noCtxApp.feedback.onRecord = func(e feedbackEntry) { fb = append(fb, e) }
+	noCtxApp.copyOutputLogs()
+	if len(fb) == 0 || fb[len(fb)-1].kind != feedbackFailure || fb[len(fb)-1].msg != locales.MsgClipboardUnavailable() {
+		t.Fatalf("expected clipboard unavailable failure, got %+v", fb)
 	}
 }

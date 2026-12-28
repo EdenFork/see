@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,9 +70,11 @@ func (a *App) syncDocumentLinks(d *doc, st *editor.State) {
 		return
 	}
 	version := d.buf.Version()
-	if version == d.linkVersion && d.linkSeq > 0 {
-		return // fetched, fetching, or already tried for this text
+	epoch := a.serverEpochPeek(m)
+	if version == d.linkVersion && epoch == d.linkEpoch && d.linkSeq > 0 {
+		return // fetched, fetching, or already tried for this text and server epoch
 	}
+	d.linkRetry.reset()
 	d.linkSeq++
 	if d.linkTimer != nil {
 		d.linkTimer.Stop()
@@ -80,17 +83,18 @@ func (a *App) syncDocumentLinks(d *doc, st *editor.State) {
 		d.linkCancel()
 	}
 	d.linkVersion = version
+	d.linkEpoch = epoch
 	seq, gen := d.linkSeq, a.gen
 	ctx, cancel := context.WithCancel(a.wsCtx)
 	d.linkCancel = cancel
 	snap, docURI := d.buf.Snapshot(), d.uri
 	d.linkTimer = time.AfterFunc(docLinkSettle, func() {
 		a.post.Post(func() {
-			if ctx.Err() != nil || a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq || d.buf.Version() != version {
+			if ctx.Err() != nil || a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq || d.buf == nil || d.buf.Version() != version {
 				return
 			}
 			a.safeGo("app/document-links", func() {
-				a.fetchDocumentLinks(ctx, d, m, snap, docURI, seq, gen)
+				a.fetchDocumentLinks(ctx, d, m, snap, docURI, epoch, seq, gen)
 			})
 		})
 	})
@@ -98,7 +102,7 @@ func (a *App) syncDocumentLinks(d *doc, st *editor.State) {
 
 // fetchDocumentLinks requests the links and posts them, all guards
 // holding: same workspace generation, document, request and text.
-func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Server, snap editor.Snapshot, docURI string, seq, gen int) {
+func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Server, snap editor.Snapshot, docURI string, epoch uint64, seq, gen int) {
 	defer func() {
 		a.post.Post(func() {
 			if a.docs[d.path] == d && d.linkSeq == seq {
@@ -109,6 +113,9 @@ func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Serv
 	c, err := m.Get(ctx)
 	if err != nil {
 		a.logLSPWorkerError(m, "document-links", err)
+		if shouldRetryLSPAnnotation(ctx, err) {
+			a.scheduleDocumentLinksRetry(d, m, snap, docURI, epoch, seq, gen)
+		}
 		return
 	}
 	linksClient, ok := c.(documentLinkClient)
@@ -117,12 +124,18 @@ func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Serv
 	}
 	if err := m.Sync(ctx, c, docURI, snap); err != nil {
 		a.logLSPWorkerError(m, "document-links", err)
+		if shouldRetryLSPAnnotation(ctx, err) {
+			a.scheduleDocumentLinksRetry(d, m, snap, docURI, epoch, seq, gen)
+		}
 		return
 	}
 	enc := c.Encoding()
 	raw, err := linksClient.DocumentLinks(ctx, docURI)
 	if err != nil {
 		a.logLSPWorkerError(m, "document-links", err)
+		if shouldRetryLSPAnnotation(ctx, err) {
+			a.scheduleDocumentLinksRetry(d, m, snap, docURI, epoch, seq, gen)
+		}
 		return // a failed link is invisible, not an error the reader asked for
 	}
 	resolve := linksClient.DocumentLinkResolveSupport()
@@ -148,6 +161,7 @@ func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Serv
 		if a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq || d.buf == nil {
 			return
 		}
+		d.linkRetry.reset()
 		// The buffer may have moved since snap; the links stay of it,
 		// linkBufVer keeps them off the new text until the next answer.
 		d.docLinks = links
@@ -157,6 +171,30 @@ func (a *App) fetchDocumentLinks(ctx context.Context, d *doc, m *langserver.Serv
 			d.linkVersion = 0 // stale for the new text: ask again next frame
 		}
 		bumpGitView(d.linkRevision)
+	})
+}
+
+func (a *App) scheduleDocumentLinksRetry(d *doc, m *langserver.Server, snap editor.Snapshot, docURI string, epoch uint64, seq, gen int) {
+	a.post.Post(func() {
+		if a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq ||
+			d.buf == nil || d.buf.Version() != snap.Version() || a.serverEpochPeek(m) != epoch ||
+			!a.workspaceTrusted() || a.wsCtx == nil {
+			return
+		}
+		d.linkRetry.schedule(a.post, func() {
+			if a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq ||
+				d.buf == nil || d.buf.Version() != snap.Version() || a.serverEpochPeek(m) != epoch ||
+				!a.workspaceTrusted() || a.wsCtx == nil {
+				return
+			}
+			d.linkSeq++
+			nextSeq := d.linkSeq
+			ctx, cancel := context.WithCancel(a.wsCtx)
+			d.linkCancel = cancel
+			a.safeGo("app/document-links", func() {
+				a.fetchDocumentLinks(ctx, d, m, snap, docURI, epoch, nextSeq, gen)
+			})
+		})
 	})
 }
 
@@ -227,11 +265,17 @@ func (a *App) openDocLinkTarget(d *doc, l *docLink) {
 // opening it, for a server that resolves lazily and the eager pass did
 // not reach.
 func (a *App) resolveAndOpenDocLink(d *doc, l *docLink) {
+	if d == nil || l == nil || d.buf == nil || a.wsCtx == nil {
+		return
+	}
 	m := a.serverFor(d.path)
 	if m == nil || !a.workspaceTrusted() {
 		return
 	}
 	gen, seq := a.gen, d.linkSeq
+	snap, docURI := d.buf.Snapshot(), d.uri
+	data := l.data
+	data.Data = slices.Clone(l.data.Data)
 	ctx, cancel := context.WithTimeout(a.wsCtx, 10*time.Second)
 	a.safeGo("app/document_links/resolveAndOpenDocLink", func() {
 		defer cancel()
@@ -244,11 +288,11 @@ func (a *App) resolveAndOpenDocLink(d *doc, l *docLink) {
 		if !ok || !lc.DocumentLinkResolveSupport() {
 			return
 		}
-		if err := m.Sync(ctx, c, d.uri, d.buf.Snapshot()); err != nil {
+		if err := m.Sync(ctx, c, docURI, snap); err != nil {
 			a.logLSPWorkerError(m, "document-links/resolve", err)
 			return
 		}
-		resolved, err := lc.DocumentLinkResolve(ctx, &l.data)
+		resolved, err := lc.DocumentLinkResolve(ctx, &data)
 		if err != nil {
 			a.logLSPWorkerError(m, "document-links/resolve", err)
 			return
@@ -258,7 +302,7 @@ func (a *App) resolveAndOpenDocLink(d *doc, l *docLink) {
 		}
 		target := resolved.Target
 		a.post.Post(func() {
-			if a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq {
+			if a.gen != gen || a.docs[d.path] != d || d.linkSeq != seq || d.buf == nil || d.buf.Version() != snap.Version() {
 				return
 			}
 			l.target = target
@@ -426,6 +470,7 @@ func (a *App) clearDocumentLinks(d *doc) {
 	// linkSeq of 0 both drops a reply still on its way, whose captured
 	// seq is higher, and lets syncDocumentLinks ask again.
 	d.linkSeq = 0
+	d.linkRetry.reset()
 	if d.linkTimer != nil {
 		d.linkTimer.Stop()
 		d.linkTimer = nil
@@ -434,6 +479,6 @@ func (a *App) clearDocumentLinks(d *doc) {
 		d.linkCancel()
 		d.linkCancel = nil
 	}
-	d.docLinks, d.linkVersion, d.linkBufVer, d.linkLocal = nil, 0, 0, false
+	d.docLinks, d.linkVersion, d.linkBufVer, d.linkEpoch, d.linkLocal = nil, 0, 0, 0, false
 	bumpGitView(d.linkRevision)
 }

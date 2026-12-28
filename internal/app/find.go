@@ -61,6 +61,8 @@ type findState struct {
 	expanded                                           *ui.Set[findKey]
 	manualFolded                                       map[findKey]bool
 	selected                                           *ui.Signal[findKey]
+	list                                               *ui.TreeElement[findKey, findKey]
+	modalNav                                           PanelModalNavigator
 	collapseNew                                        bool // files a search in progress finds stay folded
 	compactCache                                       *findCompactTree
 }
@@ -553,26 +555,56 @@ func (a *App) addFindResultsForSearch(gen int, seq int, files []search.File) {
 	}
 }
 
+type findMatchDelta struct {
+	path  string
+	delta int
+}
+
 // addFindResults puts files of results in path order, open. Overlapping
 // workspace roots can find the same file twice; its matches merge into one
 // file identity instead of becoming two replace targets.
 func (a *App) addFindResults(files []search.File) {
 	f := &a.find
 	defer f.refreshView()
-	f.compactCache = nil
 	if f.manualFolded == nil {
 		f.manualFolded = make(map[findKey]bool)
 	}
-	for _, file := range files {
-		i, found := slices.BinarySearchFunc(f.results, file.Path, func(r search.File, p string) int { return strings.Compare(r.Path, p) })
+	if len(files) == 0 {
+		return
+	}
+	incoming := slices.Clone(files)
+	slices.SortFunc(incoming, func(x, y search.File) int { return strings.Compare(x.Path, y.Path) })
+	n := 0
+	for _, file := range incoming {
+		if n > 0 && incoming[n-1].Path == file.Path {
+			incoming[n-1].Matches = mergeFindMatches(incoming[n-1].Matches, file.Matches)
+			incoming[n-1].FromUnsaved = incoming[n-1].FromUnsaved || file.FromUnsaved
+			continue
+		}
+		incoming[n] = file
+		n++
+	}
+	incoming = incoming[:n]
+
+	var added []search.File
+	var updated []findMatchDelta
+	lo := 0
+	for _, file := range incoming {
+		rel, found := slices.BinarySearchFunc(f.results[lo:], file.Path, func(r search.File, p string) int { return strings.Compare(r.Path, p) })
+		i := lo + rel
 		if found {
 			before := len(f.results[i].Matches)
 			f.results[i].Matches = mergeFindMatches(f.results[i].Matches, file.Matches)
 			f.results[i].FromUnsaved = f.results[i].FromUnsaved || file.FromUnsaved
-			f.stats.Matches += len(f.results[i].Matches) - before
+			if delta := len(f.results[i].Matches) - before; delta != 0 {
+				f.stats.Matches += delta
+				updated = append(updated, findMatchDelta{path: file.Path, delta: delta})
+			}
+			lo = i + 1
 			continue
 		}
-		f.results = slices.Insert(f.results, i, file)
+		lo = i
+		added = append(added, file)
 		fileKey := findKey{path: file.Path, match: -1}
 		if !f.collapseNew && !f.manualFolded[fileKey] {
 			f.expanded.Add(fileKey)
@@ -580,8 +612,38 @@ func (a *App) addFindResults(files []search.File) {
 		f.stats.Files++
 		f.stats.Matches += len(file.Matches)
 	}
-	if !f.collapseNew && f.compactTree != nil && f.compactTree.Peek() {
+	if len(added) > 0 {
+		oldLen := len(f.results)
+		f.results = slices.Grow(f.results, len(added))[:oldLen+len(added)]
+		for i, j, k := oldLen-1, len(added)-1, len(f.results)-1; j >= 0; k-- {
+			if i >= 0 && f.results[i].Path > added[j].Path {
+				f.results[k] = f.results[i]
+				i--
+			} else {
+				f.results[k] = added[j]
+				j--
+			}
+		}
+	}
+	if f.compactTree == nil || !f.compactTree.Peek() {
+		f.compactCache = nil
+		return
+	}
+	if f.compactCache != nil {
+		newDirs := f.compactCache.applyBatch(a, added, updated)
+		if !f.collapseNew {
+			for _, k := range newDirs {
+				if !f.manualFolded[k] {
+					f.expanded.Add(k)
+				}
+			}
+		}
+		return
+	}
+	if !f.collapseNew {
 		a.expandCompactFindDirs()
+	} else {
+		a.ensureCompactFindTree()
 	}
 }
 
@@ -694,138 +756,6 @@ func (a *App) findRoots() []findKey {
 	return roots
 }
 
-type findCompactNode struct {
-	key          findKey
-	label        string
-	totalMatches int
-	dirs         []*findCompactNode
-	files        []string
-}
-
-func (n *findCompactNode) childrenKeys() []findKey {
-	out := make([]findKey, 0, len(n.dirs)+len(n.files))
-	for _, d := range n.dirs {
-		out = append(out, d.key)
-	}
-	for _, p := range n.files {
-		out = append(out, findKey{path: p, match: -1})
-	}
-	return out
-}
-
-type findCompactTree struct {
-	roots []findKey
-	nodes map[findKey]*findCompactNode
-}
-
-func (a *App) ensureCompactFindTree() *findCompactTree {
-	if a.find.compactCache != nil {
-		return a.find.compactCache
-	}
-	type rawDir struct {
-		name     string
-		relKey   string
-		children map[string]*rawDir
-		files    []search.File
-	}
-	rootDir := &rawDir{children: make(map[string]*rawDir)}
-	for _, f := range a.find.results {
-		display := filepath.ToSlash(a.workspacePath(f.Path))
-		dir := filepath.ToSlash(filepath.Dir(display))
-		if dir == "." || dir == "" {
-			rootDir.files = append(rootDir.files, f)
-			continue
-		}
-		cur := rootDir
-		var prefix string
-		for _, seg := range strings.Split(dir, "/") {
-			if seg == "" || seg == "." {
-				continue
-			}
-			if prefix == "" {
-				prefix = seg
-			} else {
-				prefix += "/" + seg
-			}
-			child := cur.children[seg]
-			if child == nil {
-				child = &rawDir{name: seg, relKey: prefix, children: make(map[string]*rawDir)}
-				cur.children[seg] = child
-			}
-			cur = child
-		}
-		cur.files = append(cur.files, f)
-	}
-	tree := &findCompactTree{nodes: make(map[findKey]*findCompactNode)}
-	var build func(r *rawDir) *findCompactNode
-	build = func(r *rawDir) *findCompactNode {
-		label := r.name
-		keyRel := r.relKey
-		cur := r
-		for len(cur.files) == 0 && len(cur.children) == 1 {
-			var only *rawDir
-			for _, c := range cur.children {
-				only = c
-			}
-			label += "/" + only.name
-			cur = only
-		}
-		node := &findCompactNode{
-			key:   findKey{path: keyRel, match: -2, dir: true},
-			label: label,
-		}
-		dirNames := make([]string, 0, len(cur.children))
-		for name := range cur.children {
-			dirNames = append(dirNames, name)
-		}
-		slices.Sort(dirNames)
-		for _, name := range dirNames {
-			child := build(cur.children[name])
-			node.dirs = append(node.dirs, child)
-			node.totalMatches += child.totalMatches
-		}
-		slices.SortFunc(cur.files, func(x, y search.File) int {
-			return strings.Compare(filepath.Base(x.Path), filepath.Base(y.Path))
-		})
-		for _, f := range cur.files {
-			node.files = append(node.files, f.Path)
-			node.totalMatches += len(f.Matches)
-		}
-		tree.nodes[node.key] = node
-		return node
-	}
-	topNames := make([]string, 0, len(rootDir.children))
-	for name := range rootDir.children {
-		topNames = append(topNames, name)
-	}
-	slices.Sort(topNames)
-	for _, name := range topNames {
-		node := build(rootDir.children[name])
-		tree.roots = append(tree.roots, node.key)
-	}
-	slices.SortFunc(rootDir.files, func(x, y search.File) int {
-		return strings.Compare(filepath.Base(x.Path), filepath.Base(y.Path))
-	})
-	for _, f := range rootDir.files {
-		tree.roots = append(tree.roots, findKey{path: f.Path, match: -1})
-	}
-	a.find.compactCache = tree
-	return tree
-}
-
-func (a *App) expandCompactFindDirs() {
-	f := &a.find
-	tree := a.ensureCompactFindTree()
-	if f.manualFolded == nil {
-		f.manualFolded = make(map[findKey]bool)
-	}
-	for k := range tree.nodes {
-		if !f.manualFolded[k] {
-			f.expanded.Add(k)
-		}
-	}
-}
-
 // activateFindRow folds a file or directory row, or opens the match a match row names.
 func (a *App) activateFindRow(k findKey) {
 	if k.dir || k.match < 0 {
@@ -850,38 +780,42 @@ func (a *App) openMatch(k findKey) {
 // ----- Open Quickly: files by name, ranked by sahilm/fuzzy -----
 
 type quickOpen struct {
-	open            *ui.Signal[bool]
-	input           *ui.Signal[string]
-	revision        *ui.Signal[int]
-	query           string
-	ranked          string // the query results are of
-	files           []string
-	listing         bool
-	scanGen         int // invalidations observed by the in-flight scan
-	filesSeq        uint64
-	filesCancel     context.CancelFunc
-	fileMatchLabels map[string]string
-	truncated       bool
-	err             error
-	results         []search.Scored
-	commands        []command // palette rows results indexes, command mode only
-	list            *ui.ListElement[int, int]
-	sel             int
-	line            int // line to open, from a trailing :N in the query
-	col             int // column to open, from a trailing :N:N
-	gen             int
-	symbols         []quickSymbol
-	symbolCancel    context.CancelFunc
-	symbolLoading   bool
-	symbolErr       error
-	filePath        string
-	fileVersion     uint64
-	fileSymbols     []quickSymbol
-	fileLoaded      bool
-	targetQuery     string
-	targetFiles     []string
-	targetPath      string
-	targetLoading   bool
+	open             *ui.Signal[bool]
+	input            *ui.Signal[string]
+	revision         *ui.Signal[int]
+	query            string
+	ranked           string // the query results are of
+	files            []string
+	listing          bool
+	scanGen          int // invalidations observed by the in-flight scan
+	filesSeq         uint64
+	filesCancel      context.CancelFunc
+	fileMatchLabels  map[string]string
+	truncated        bool
+	err              error
+	results          []search.Scored
+	commands         []command // palette rows results indexes, command mode only
+	list             *ui.ListElement[int, int]
+	sel              int
+	line             int // line to open, from a trailing :N in the query
+	col              int // column to open, from a trailing :N:N
+	gen              int
+	symbols          []quickSymbol
+	symbolCancel     context.CancelFunc
+	symbolLoading    bool
+	symbolErr        error
+	filePath         string
+	fileVersion      uint64
+	fileSymbols      []quickSymbol
+	fileLoaded       bool
+	targetQuery      string
+	targetFiles      []string
+	targetPath       string
+	targetLoading    bool
+	transientDocPath string
+	returnFocus      overlayFocusTarget
+	modalNav         PanelModalNavigator
+	modalListMode    bool
 }
 
 func newQuickOpen() quickOpen {
@@ -903,12 +837,39 @@ type quickSymbol struct {
 // maxQuickFiles bounds the files Open Quickly lists.
 const maxQuickFiles = 200000
 
+func (a *App) releaseQuickTransientDoc() {
+	q := &a.quick
+	if q.transientDocPath == "" {
+		return
+	}
+	path := q.transientDocPath
+	q.transientDocPath = ""
+	a.releaseIfUnused(path)
+}
+
+func (a *App) closeQuickOpen() {
+	q := &a.quick
+	q.gen++
+	if q.symbolCancel != nil {
+		q.symbolCancel()
+		q.symbolCancel = nil
+	}
+	q.symbolLoading = false
+	a.releaseQuickTransientDoc()
+	q.open.Set(false)
+}
+
 func (a *App) openQuickly() {
 	a.openQuickPanel("")
 }
 
 func (a *App) openQuickPanel(query string) {
 	q := &a.quick
+	if !q.open.Peek() {
+		q.returnFocus = a.captureOverlayFocus()
+	}
+	q.modalListMode = false
+	q.modalNav.Reset()
 	q.gen++
 	if q.symbolCancel != nil {
 		q.symbolCancel()
@@ -1198,6 +1159,9 @@ func (a *App) rankCommands(query string) ([]command, []search.Scored) {
 func (a *App) rankQuick() {
 	q := &a.quick
 	fileQuery, _, targeted := splitQuickFileSymbol(q.query)
+	if !targeted {
+		a.releaseQuickTransientDoc()
+	}
 	if targeted {
 		a.ensureFiles()
 		if fileQuery != q.targetQuery || len(q.files) != len(q.targetFiles) || len(q.files) > 0 && &q.files[0] != &q.targetFiles[0] {
@@ -1206,6 +1170,9 @@ func (a *App) rankQuick() {
 				q.targetPath = a.docPath(a.workspaceFilePath(files[0].Path))
 			}
 		}
+		if q.transientDocPath != "" && (q.transientDocPath != q.targetPath || !a.workspaceTrusted()) {
+			a.releaseQuickTransientDoc()
+		}
 		path, version, loading := q.targetPath, uint64(0), false
 		if path != "" {
 			if a.workspaceTrusted() {
@@ -1213,6 +1180,7 @@ func (a *App) rankQuick() {
 				if d == nil {
 					d = &doc{path: path, uri: uriOf(path), name: filepath.Base(path)}
 					a.docs[path] = d
+					q.transientDocPath = path
 					a.loadDoc(d)
 				}
 				if d.buf != nil {
@@ -1254,7 +1222,7 @@ func (a *App) rankQuick() {
 	if strings.HasPrefix(q.query, ":") {
 		q.results = nil
 		q.line, q.col = 0, 0
-		if path, line, col, ok := splitQuickPosition(q.query); ok && path == "" && a.activeEditor() != nil {
+		if path, line, col, ok := splitQuickPosition(q.query); ok && path == "" && a.canGoToLine() {
 			q.line, q.col = line, col
 			q.results = []search.Scored{{Path: fmt.Sprintf("%s %d:%d", commandLabel("line.goto"), line, max(col, 1))}}
 		}
@@ -1400,30 +1368,69 @@ func (a *App) searchSymbols(query string) {
 	})
 }
 
+// openQuickFile opens path as a regular tab in the focused group, at to
+// when given. Open Quickly is an explicit open: it neither reuses the
+// preview slot nor jumps to another group already showing the document.
+func (a *App) openQuickFile(path string, to goTo) *doc {
+	g := a.focus
+	if g == nil {
+		return nil
+	}
+	a.cancelNav()
+	d := a.openIn(g, path, to)
+	if d == nil {
+		return nil
+	}
+	d.previewOpened, d.focusOnLoad = false, false
+	a.pinPreview(g, d.path)
+	a.recordSourceOpen(d)
+	a.focusPreview = ""
+	if isImagePath(a.activePath()) {
+		a.focusPreview = a.activePath()
+	}
+	if st := g.eds[d.path]; st != nil {
+		a.focusEditor = st
+	} else if d.loading && d.buf == nil {
+		d.focusOnLoad = true
+	}
+	return d
+}
+
 func (a *App) chooseQuick(i int) {
 	q := &a.quick
 	a.rankQuick()
 	if i < 0 || i >= len(q.results) {
 		return
 	}
+	q.returnFocus = overlayFocusTarget{}
+	q.modalListMode = false
+	q.modalNav.Reset()
 	if strings.HasPrefix(q.query, ":") {
-		st := a.activeEditor()
-		if st == nil {
+		if st := a.activeEditor(); st != nil {
+			if here, ok := a.here(); ok {
+				a.hist.Push(here)
+			}
+			a.cancelNav()
+			offset := st.Buffer.Offset(editor.Pos{Line: q.line - 1, Col: max(q.col-1, 0)})
+			st.Select(offset, offset)
+			st.Refresh()
+			a.recordActiveTab(a.focus)
+			a.focusEditor = st
+			a.closeQuickOpen()
 			return
 		}
-		if here, ok := a.here(); ok {
-			a.hist.Push(here)
+		if g, d := a.activeLargeDoc(); d != nil {
+			a.cancelNav()
+			ctrl := a.largeDocControlFor(g, d)
+			ctrl.scrollToLine(int64(q.line-1), d.largeDoc.LineCount())
+			a.recordActiveTab(g)
+			a.focusGroupTarget = g
+			a.closeQuickOpen()
+			return
 		}
-		a.cancelNav()
-		offset := st.Buffer.Offset(editor.Pos{Line: q.line - 1, Col: max(q.col-1, 0)})
-		st.Select(offset, offset)
-		a.recordActiveTab(a.focus)
-		a.focusEditor = st
-		q.open.Set(false)
 		return
 	}
 	p := q.results[i].Path
-	q.open.Set(false)
 	_, _, targeted := splitQuickFileSymbol(q.query)
 	if strings.HasPrefix(q.query, "#") || strings.HasPrefix(q.query, "@") || targeted {
 		s := q.symbols[i]
@@ -1434,10 +1441,12 @@ func (a *App) chooseQuick(i int) {
 			}
 			a.cancelNav()
 			pos := s.target.pos
-			a.recordSourceOpen(a.openIn(a.focus, s.target.path, goTo{lsp: &pos, enc: s.enc}))
+			a.openQuickFile(s.target.path, goTo{lsp: &pos, enc: s.enc})
 		}
+		a.closeQuickOpen()
 		return
 	}
+	a.closeQuickOpen()
 	if strings.HasPrefix(q.query, ">") {
 		if i < len(q.commands) {
 			cmd := q.commands[i]
@@ -1453,9 +1462,9 @@ func (a *App) chooseQuick(i int) {
 		if q.col > 0 {
 			pos.Col = q.col - 1
 		}
-		a.recordSourceOpen(a.openFile(path, &pos))
+		a.openQuickFile(path, goTo{pos: &pos})
 	} else {
-		a.previewOpen(a.workspaceFilePath(p), true)
+		a.openQuickFile(a.workspaceFilePath(p), goTo{})
 	}
 }
 

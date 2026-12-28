@@ -135,6 +135,16 @@ func (a *App) view() {
 	})
 }
 
+func (a *App) observeWorkspaceInput(ev ui.InputEvent) {
+	a.observeQuickHelp(ev)
+	switch ev.Kind {
+	case ui.InputPointerDown, ui.InputKeyDown, ui.InputText, ui.InputCommand:
+		if a.focus != nil && isDiffTab(a.focus.active) {
+			a.post.Post(a.refreshOutline)
+		}
+	}
+}
+
 // workspaceView is the toolbar over the sidebar and the editors. A drag
 // of the line after the sidebar sets its width, which the configuration keeps.
 func (a *App) workspaceView(vibrant ui.Reader[bool]) {
@@ -148,12 +158,70 @@ func (a *App) workspaceView(vibrant ui.Reader[bool]) {
 		a.treeOpen.Keys()
 		a.syncExpandedDirWatches()
 	})
-	ui.OnFrame(func(ui.Frame) bool {
+	ui.Effect(func() {
+		a.workspace.Get()
+		a.trustSignal().Get()
+		a.trustGenSignal().Get()
 		a.syncTrustBanner()
-		a.syncSymbolHighlights()
+	})
+	ui.Effect(func() {
+		a.counterpartSignal().Get()
+		a.focusSignal().Get()
+		if a.layout != nil {
+			a.layout.revisionSignal().Get()
+		}
+		if a.focus != nil {
+			a.focus.revisionSignal().Get()
+		}
 		a.showCounterpartFeedback()
+	})
+	ui.Effect(func() {
+		a.workspace.Get()
+		a.trustSignal().Get()
+		a.trustGenSignal().Get()
+		a.focusSignal().Get()
+		if a.layout != nil {
+			a.layout.revisionSignal().Get()
+		}
+		if a.focus != nil {
+			a.focus.revisionSignal().Get()
+		}
+		if a.editorSettingsRevision != nil {
+			a.editorSettingsRevision.Get()
+		}
+		if a.scopeEdit.revision != nil {
+			a.scopeEdit.revision.Get()
+		}
+		a.activitySignal().Get()
+		if st := a.activeEditor(); st != nil {
+			st.Version()
+		}
+		a.syncSymbolHighlights()
+	})
+	ui.Effect(func() {
+		a.workspace.Get()
+		a.trustSignal().Get()
+		a.trustGenSignal().Get()
+		a.focusSignal().Get()
+		if a.layout != nil {
+			a.layout.revisionSignal().Get()
+		}
+		if a.focus != nil {
+			a.focus.revisionSignal().Get()
+			if isDiffTab(a.focus.active) {
+				if v := a.focus.diffs[a.focus.active]; v != nil && v.partRevision != nil {
+					v.partRevision.Get()
+				}
+			}
+		}
+		a.activitySignal().Get()
+		if a.editorSettingsRevision != nil {
+			a.editorSettingsRevision.Get()
+		}
+		if st := a.activeEditor(); st != nil {
+			st.Version()
+		}
 		a.refreshOutline()
-		return true
 	})
 	size, bar := c.Size(), c.TitleBar()
 	open := func() bool { return !a.sidebarOff.Get() && a.workspace.Get() != "" }
@@ -175,18 +243,8 @@ func (a *App) workspaceView(vibrant ui.Reader[bool]) {
 		}
 		return full()
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(a.observeQuickHelp).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(a.observeWorkspaceInput).Children(func() {
 		a.toolbar(shown, vibrant)
-		ui.DynamicOn(a.trustBannerSignal().Get, func(show bool) {
-			if show && a.trustBannerShown() {
-				a.trustBanner()
-			}
-		})
-		ui.DynamicOn(a.confirm.Get, func(q *confirmation) {
-			if q != nil && q.inWindow {
-				a.banner(colors().WarnBg, q.message, q.actions)
-			}
-		})
 		ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
 			hidden := func() bool { return shown() == 0 }
 			ui.Box().Style(s.Width(shown), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip)).Hidden(hidden).Children(func() {
@@ -311,8 +369,10 @@ func (a *App) deleteConfirmDialog(q *confirmation) {
 // focus is read live, both ways: a snapshot taken when the panel was built
 // goes stale when the keyboard leaves for the editor without a rebuild,
 // and would keep blocking the editor's keys while the terminal is open.
+// Non-terminal bottom views (Tasks, Output, References, Calls) share panelOf
+// and must not route shortcuts or Escape to terminal actions.
 func (a *App) terminalFocused() bool {
-	return a.term.open && a.term.panelOf.FocusWithin()
+	return a.term.open && a.term.view == panelTerminal && a.term.panelOf.FocusWithin()
 }
 
 // shortcuts registers the app's keys wherever the focus is. While a
@@ -369,6 +429,12 @@ func (a *App) shortcuts() {
 		on(ui.Ctrl, ui.KeyPageUp, notInTerminal(func() { a.cycleTab(1) }))
 	}
 	on(ui.Cmd, ui.KeyF, notInTerminal(func() {
+		if g := a.focus; g != nil {
+			if d := a.docs[tabPath(g.active)]; d != nil && (d.largeDoc != nil || (d.buf != nil && d.plain)) {
+				a.openInFileFind(g, d)
+				return
+			}
+		}
 		if st := a.activeEditor(); st != nil {
 			st.Run(editor.Find)
 		}
@@ -416,7 +482,7 @@ func (a *App) escape() {
 		a.closeJumpSymbolPicker(g, true)
 		return
 	}
-	if st := a.quickHelp; st != nil {
+	if st := a.quickHelp.editor; st != nil {
 		a.dismissQuickHelp(st)
 		return
 	}
@@ -429,8 +495,14 @@ func (a *App) escape() {
 			a.cancelCompletions(g, g.eds[g.active])
 			return
 		}
+		if d := a.docs[tabPath(g.active)]; d != nil && (d.largeDoc != nil || (d.buf != nil && d.plain)) {
+			if ctrl := g.inFileFinds[d.path]; ctrl != nil && (ctrl.open || ctrl.running || ctrl.finder != nil || (ctrl.input != nil && ctrl.input.FocusWithin())) {
+				a.closeInFileFind(g, d)
+				return
+			}
+		}
 	}
-	pendingScopeRequest := a.scopeCancel != nil
+	pendingScopeRequest := a.scopeEdit.cancel != nil
 	hasChoices := a.choices != nil
 	hasPeek := a.git.peek != nil
 	a.setCodeActions(nil)
@@ -448,7 +520,7 @@ func (a *App) escape() {
 		a.setGitPeek(nil)
 	}
 	if !pendingScopeRequest && !a.quick.open.Peek() && !hasChoices && !hasPeek {
-		if st := a.activeEditor(); st != nil && st == a.scopeModeState {
+		if st := a.activeEditor(); st != nil && st == a.scopeEdit.modeState {
 			st.Run(editor.Cancel)
 		}
 	}

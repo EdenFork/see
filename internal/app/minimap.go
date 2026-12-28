@@ -44,6 +44,7 @@ type minimap struct {
 	language *editor.Language
 	themeGen int // the theme generation the bitmap was drawn in
 	busy     bool
+	syncRev  *ui.Signal[uint64]
 
 	find       minimapFind
 	matches    []int
@@ -111,10 +112,17 @@ func (g *group) minimapOf(path string) *minimap {
 	return m
 }
 
+func (m *minimap) syncRevision() *ui.Signal[uint64] {
+	if m.syncRev == nil {
+		m.syncRev = ui.NewSignal(uint64(0))
+	}
+	return m.syncRev
+}
+
 // minimap builds the minimap beside an editor: what it shows comes from
 // the bitmap and marks the last frames made ready, and a goroutine renders
 // the lines the view moves to.
-func (a *App) minimap(g *group, d *doc, st *editor.State) {
+func (a *App) minimap(g *group, d *doc, st *editor.State, viewRev *ui.Signal[uint64]) {
 	m := g.minimapOf(d.path)
 	c := ui.Current()
 	box := ui.Box().Key(struct {
@@ -122,9 +130,11 @@ func (a *App) minimap(g *group, d *doc, st *editor.State) {
 	}{d.path}).Style(s.Width(minimapWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(func() s.Color { return c.Theme().Background })).
 		Label(locales.MinimapLabel()).Role(ui.RoleSlider)
 	size := box.Size()
-	ui.Watch(size.Get, func(_, _ ui.Size) { box.Repaint() })
-	ui.Watch(st.Version, func(_, _ uint64) { box.Repaint() })
-	ui.Watch(c.Theme, func(_, _ *ui.Theme) { box.Repaint() })
+	syncRev := m.syncRevision()
+	notifySync := func() {
+		box.Repaint()
+		syncRev.Set(syncRev.Peek() + 1)
+	}
 	box.OnHover(func(over bool) { m.hover = over; box.Repaint() })
 	scrollTo := func(y float64) {
 		before := st.ScrollY()
@@ -132,7 +142,7 @@ func (a *App) minimap(g *group, d *doc, st *editor.State) {
 		if before != st.ScrollY() && !d.untitled {
 			a.recordWakaTime(d.path, false, false)
 		}
-		box.Repaint()
+		notifySync()
 	}
 	box.OnPointer(func(ev ui.PointerEvent) {
 		l := m.lastLayout
@@ -164,26 +174,44 @@ func (a *App) minimap(g *group, d *doc, st *editor.State) {
 		return true
 	})
 	var hunks []editor.DiffHunk
-	ui.OnFrame(func(ui.Frame) bool {
-		if a.edTheme == nil {
-			return true
+	lastSync := syncRev.Peek()
+	ui.Effect(func() {
+		if viewRev != nil {
+			viewRev.Get()
 		}
-		r := box.LayoutBounds()
-		if r.H <= 0 {
-			return true
+		sync := syncRev.Get()
+		sz := size.Get()
+		st.Version()
+		c.Theme()
+		d.diagnosticsRevision().Get()
+		if d.languageRevision != nil {
+			d.languageRevision.Get()
+		}
+		a.gitViewRevision().Get()
+		g.revisionSignal().Get()
+		if a.edTheme == nil {
+			return
+		}
+		height := sz.Height
+		if height <= 0 {
+			height = box.LayoutBounds().H
+		}
+		if height <= 0 {
+			return
 		}
 		lines, version := d.buf.LineCount(), d.buf.Version()
 		var language *editor.Language
 		if !d.plain {
 			language = d.buf.Language()
 		}
-		l := layoutMinimap(lines, r.H, st.ScrollY(), st.ViewportHeight(), st.LineTop(lines))
-		needsPaint := m.lastLayout != l
+		l := layoutMinimap(lines, height, st.ScrollY(), st.ViewportHeight(), st.LineTop(lines))
+		needsPaint := m.lastLayout != l || m.themeGen != a.themeGen || sync != lastSync
+		lastSync = sync
 		m.lastLayout = l
 		first := int(l.off / minimapRow)
-		last := min(lines, first+int(r.H/minimapRow)+1)
+		last := min(lines, first+int(height/minimapRow)+1)
 		if !m.busy && (m.bmp == nil || m.version != version || m.language != language || m.themeGen != a.themeGen || first < m.from || last > m.to) {
-			a.renderMinimap(m, d, first, last, box.Repaint)
+			a.renderMinimap(m, d, first, last, notifySync)
 		}
 		var find minimapFind
 		if count, _ := st.FindMatches(); count > 0 {
@@ -195,7 +223,7 @@ func (a *App) minimap(g *group, d *doc, st *editor.State) {
 			needsPaint = true
 		}
 		if !m.matchBusy && (m.find != m.matchKey || m.find.query != "" && m.matchVer != version) {
-			a.findMinimapMatches(m, d, box.Repaint)
+			a.findMinimapMatches(m, d, notifySync)
 		}
 		needsPaint = a.minimapDiagnostics(m, d) || needsPaint
 		var changes []editor.DiffHunk
@@ -209,7 +237,6 @@ func (a *App) minimap(g *group, d *doc, st *editor.State) {
 		if needsPaint {
 			box.Repaint()
 		}
-		return true
 	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 1, H: r.H}, p.Theme().Text.Alpha(0.06), 0)

@@ -161,6 +161,7 @@ func (a *App) resetTrustStateForWorkspace() {
 	a.trustAsk, a.afterTrust = false, nil
 	a.trustDismissed = false
 	a.trustState.knownTrusted = a.workspaceTrusted()
+	a.syncMarkdownPreviewTrust()
 	a.syncTrustBanner()
 	a.bumpTrustUI()
 }
@@ -286,6 +287,7 @@ func (a *App) applyTrustGranted(runContinuation bool) {
 	a.trustState.knownTrusted = true
 	a.trustAsk = false
 	a.trustDismissed = false
+	a.syncMarkdownPreviewTrust()
 	a.bumpTrustGeneration()
 	a.syncTrustBanner()
 	a.bumpTrustUI()
@@ -347,7 +349,7 @@ func (a *App) syncTrustState() {
 }
 
 func (a *App) removeTrust(path string) {
-	a.cfg.Trusted = slices.DeleteFunc(a.cfg.Trusted, func(t string) bool { return t == path })
+	a.cfg.RevokeTrust(path)
 	a.settingsChanged()
 	if a.trustHub != nil {
 		a.enforceTrust()
@@ -366,6 +368,7 @@ func (a *App) enforceTrust() {
 	a.trustState.knownTrusted = false
 	a.cancelTrustWait()
 	a.stopGitAutoFetch()
+	a.taskCoordinator.resetForBoundary(a.taskList)
 	a.stopLanguageServers()
 	a.initLanguageServers()
 	a.cancelNav()
@@ -379,8 +382,11 @@ func (a *App) enforceTrust() {
 	a.problems.refreshView()
 	for _, d := range a.docs {
 		d.diagnostics = nil
+		d.diagnosticServer = nil
+		d.diagnosticClient = nil
 		d.notifyDiagnostics()
 		a.clearFoldingRanges(d)
+		a.clearInlayHints(d)
 		if d.linkSeq > 0 {
 			a.clearDocumentLinks(d)
 		}
@@ -390,6 +396,7 @@ func (a *App) enforceTrust() {
 			}
 		}
 	}
+	a.syncMarkdownPreviewTrust()
 	a.bumpTrustGeneration()
 	a.resetInspectorForTrustChange()
 	a.refreshOutline()
@@ -409,10 +416,12 @@ func (a *App) stopLanguageServers() {
 		m.Stop()
 	}
 	a.lsp, a.tsLSP, a.clangLSP, a.swiftLSP, a.cmakeLSP, a.csharpLSP = nil, nil, nil, nil, nil, nil
+	a.serverEpochs = nil
 	a.lspState, a.lspErr = langserver.Off, nil
 	a.tsState, a.tsErr = langserver.Off, nil
 	a.swiftState, a.swiftErr = langserver.Off, nil
 	a.clangState, a.clangErr = langserver.Off, nil
 	a.cmakeState, a.cmakeErr = langserver.Off, nil
 	a.customLSPs, a.customLSPSpecs, a.customCovers, a.customStates = nil, nil, nil, nil
+	a.bumpActivity()
 }

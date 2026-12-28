@@ -144,6 +144,23 @@ func isStaticDeclaration(path string, snap editor.Snapshot, pos editor.Pos) bool
 	return isDecl
 }
 
+func staticNavTargets(res staticnav.Result) []target {
+	if len(res.Locations) == 0 {
+		return nil
+	}
+	var cache workspace.DiskSpellingCache
+	targets := make([]target, 0, len(res.Locations))
+	for _, loc := range res.Locations {
+		targets = append(targets, target{
+			name: res.Symbol,
+			path: cache.Resolve(loc.Path),
+			pos:  loc.Pos,
+			end:  loc.End,
+		})
+	}
+	return targets
+}
+
 func (a *App) startStaticNavigation(g *group, from nav.Entry, path string, snap editor.Snapshot, pos editor.Pos, goal staticnav.QueryKind, navKind string, existingSeq uint64, existingGen int, fallbackErr error) {
 	if !staticnav.SupportsLanguage(path) {
 		return
@@ -181,8 +198,7 @@ func (a *App) startStaticNavigation(g *group, from nav.Entry, path string, snap 
 	a.navTimer = time.AfterFunc(300*time.Millisecond, func() {
 		a.post.Post(func() {
 			if a.gen == gen && a.navSeq == seq && a.navCancel != nil {
-				a.finding = true
-				a.findingLabel = "Resolving statically…"
+				a.setFinding(true, "Resolving statically…")
 			}
 		})
 	})
@@ -201,25 +217,19 @@ func (a *App) startStaticNavigation(g *group, from nav.Entry, path string, snap 
 			IncludeDependencies: true,
 			Skip:                skipFn,
 		})
-		var targets []target
-		for _, loc := range res.Locations {
-			targets = append(targets, target{
-				name: res.Symbol,
-				path: workspace.DiskSpelling(loc.Path),
-				pos:  loc.Pos,
-				end:  loc.End,
-			})
-		}
+		targets := staticNavTargets(res)
 		a.post.Post(func() {
+			if a.gen != gen || a.navSeq != seq {
+				return
+			}
 			if a.navTimer != nil {
 				a.navTimer.Stop()
 				a.navTimer = nil
 			}
-			if a.gen != gen || a.navSeq != seq || errors.Is(err, context.Canceled) {
+			if errors.Is(err, context.Canceled) {
 				return
 			}
-			a.finding = false
-			a.findingLabel = ""
+			a.setFinding(false, "")
 			a.navCancel = nil
 			if !a.staticNavStillValid(path, version, origCaret) {
 				return // Stale result discarded after cursor move/edit/tab switch
@@ -265,14 +275,10 @@ func (a *App) staticFallbackPinnedReferences(g *group, from nav.Entry, path stri
 	if !staticnav.SupportsLanguage(path) {
 		return
 	}
+	a.cancelNav()
 	rl := &a.references
 	rl.loading, rl.err, rl.noServer = true, nil, false
 	rl.refreshView()
-	if a.navTimer != nil {
-		a.navTimer.Stop()
-		a.navTimer = nil
-	}
-	a.cancelNav()
 	seq, gen := a.navSeq, a.gen
 	lines := snapshotLines(snap)
 	dirty := a.dirtyNavOverlay()
@@ -286,8 +292,7 @@ func (a *App) staticFallbackPinnedReferences(g *group, from nav.Entry, path stri
 	a.navTimer = time.AfterFunc(300*time.Millisecond, func() {
 		a.post.Post(func() {
 			if a.gen == gen && a.navSeq == seq && a.navCancel != nil {
-				a.finding = true
-				a.findingLabel = "Finding references…"
+				a.setFinding(true, "Finding references…")
 			}
 		})
 	})
@@ -307,26 +312,17 @@ func (a *App) staticFallbackPinnedReferences(g *group, from nav.Entry, path stri
 				return excludedByRules(rootExcludes[root], root, slashRel)
 			},
 		})
-		var targets []target
-		for _, loc := range res.Locations {
-			targets = append(targets, target{
-				name: res.Symbol,
-				path: workspace.DiskSpelling(loc.Path),
-				pos:  loc.Pos,
-				end:  loc.End,
-			})
-		}
+		targets := staticNavTargets(res)
 		a.post.Post(func() {
+			if a.gen != gen || a.navSeq != seq {
+				return
+			}
 			defer a.references.refreshView()
 			if a.navTimer != nil {
 				a.navTimer.Stop()
 				a.navTimer = nil
 			}
-			if a.gen != gen || a.navSeq != seq {
-				return
-			}
-			a.finding = false
-			a.findingLabel = ""
+			a.setFinding(false, "")
 			a.navCancel = nil
 			rl.loading = false
 			if !a.staticNavStillValid(path, version, pos) {

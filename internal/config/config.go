@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"see/internal/atomicfile"
@@ -43,7 +45,6 @@ type Config struct {
 	ReopenLast           bool            `json:"reopenLastWorkspace,omitempty"` // else the welcome window shows at launch
 	SidebarWidth         float32         `json:"sidebarWidth,omitempty"`
 	Appearance           string          `json:"appearance,omitempty"`         // "light", "dark", or "" for the system's
-	ColorTheme           string          `json:"colorTheme,omitempty"`         // user JSON theme ID/name, or "" for built-in
 	Language             string          `json:"language,omitempty"`           // "system", or a language tag
 	KeymapPreset         string          `json:"keymapPreset,omitempty"`       // "", "default", "vscode", "xcode", "sublime"
 	TermAppearance       string          `json:"terminalAppearance,omitempty"` // "", "follow", "light", "dark"
@@ -135,9 +136,9 @@ type Config struct {
 	// wires in code, given by hand in the configuration file.
 	LSP []LSPConfig `json:"lsp,omitempty"`
 
-	path        string   // where it is saved; "" saves nowhere, as in tests
-	onRecent    func()   // called when the recent folders change
-	recentHooks []func() // additional listeners, such as a window's welcome list
+	path        string       // where it is saved; "" saves nowhere, as in tests
+	onRecent    func()       // called when the recent folders change
+	recentHooks []recentHook // additional listeners, such as a window's welcome list
 
 	// extras holds what the in-memory state cannot represent: keys this
 	// build does not know, and values that do not fit their key's type.
@@ -166,6 +167,12 @@ type Config struct {
 	// backup write fails with it; Save must complete the backup before
 	// overwriting the only copy, as REQ-CFG-040's overwrite gate demands.
 	unprotected []byte
+	// lastConfigDigest is the SHA-256 of the config.json bytes last loaded
+	// from or saved to disk. Save skips rewriting config.json when the
+	// marshaled preference bytes match it, and live reload ignores file
+	// events whose on-disk bytes match it.
+	lastConfigDigest    [32]byte
+	hasLastConfigDigest bool
 }
 
 type SavedFindQuery struct {
@@ -220,18 +227,16 @@ type LSPConfig struct {
 // ModulesConfig enables or disables heavyweight optional subsystems at runtime.
 // Nil fields inherit the subsystem's default.
 type ModulesConfig struct {
-	Git        *bool `json:"git,omitempty"`
-	Terminal   *bool `json:"terminal,omitempty"`
-	Remote     *bool `json:"remote,omitempty"`
-	LSP        *bool `json:"lsp,omitempty"`
-	Extensions *bool `json:"extensions,omitempty"`
+	Git      *bool `json:"git,omitempty"`
+	Terminal *bool `json:"terminal,omitempty"`
+	Remote   *bool `json:"remote,omitempty"`
+	LSP      *bool `json:"lsp,omitempty"`
 }
 
-func (m ModulesConfig) GitEnabled() bool        { return m.Git == nil || *m.Git }
-func (m ModulesConfig) TerminalEnabled() bool   { return m.Terminal == nil || *m.Terminal }
-func (m ModulesConfig) RemoteEnabled() bool     { return m.Remote == nil || *m.Remote }
-func (m ModulesConfig) LSPEnabled() bool        { return m.LSP == nil || *m.LSP }
-func (m ModulesConfig) ExtensionsEnabled() bool { return m.Extensions == nil || *m.Extensions }
+func (m ModulesConfig) GitEnabled() bool      { return m.Git == nil || *m.Git }
+func (m ModulesConfig) TerminalEnabled() bool { return m.Terminal == nil || *m.Terminal }
+func (m ModulesConfig) RemoteEnabled() bool   { return m.Remote == nil || *m.Remote }
+func (m ModulesConfig) LSPEnabled() bool      { return m.LSP == nil || *m.LSP }
 
 // DefaultTermMinContrast is the default WCAG AA minimum contrast ratio for terminal text.
 const DefaultTermMinContrast = 4.5
@@ -275,12 +280,14 @@ func Load(p string) *Config {
 		return c
 	}
 	var legacyState bool
+	var loadedRaw []byte
 	data, err := os.ReadFile(p)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			c.issues = append(c.issues, Issue{Kind: IssueReadFailed, File: p, Detail: RedactConfigText(err.Error())})
 		}
 	} else {
+		loadedRaw = data
 		var betaChanged bool
 		betaChanged, legacyState = c.decodeWithMigration(data)
 		if migrated := c.migrateBeta(); migrated || betaChanged {
@@ -307,6 +314,7 @@ func Load(p string) *Config {
 			st.Workspaces = c.Workspaces
 		}
 		c.state = st
+		c.state.onMerged = c.syncFromState
 		c.syncFromState()
 	}
 
@@ -314,8 +322,20 @@ func Load(p string) *Config {
 		if err := c.Save(); err != nil {
 			log.Printf("saving migrated settings: %v", err)
 		}
+	} else if loadedRaw != nil && !c.hasLoadFailure() {
+		c.lastConfigDigest = sha256.Sum256(loadedRaw)
+		c.hasLastConfigDigest = true
 	}
 	return c
+}
+
+func (c *Config) hasLoadFailure() bool {
+	for _, issue := range c.issues {
+		if issue.Kind == IssueReadFailed || issue.Kind == IssueParseFailed {
+			return true
+		}
+	}
+	return false
 }
 
 // decode fills the configuration from the file's bytes. The boolean
@@ -732,7 +752,21 @@ func fieldTypes() map[string]reflect.Type {
 }
 
 // SetPath moves the configuration to p, which the next Save writes.
-func (c *Config) SetPath(p string) { c.path = p }
+func (c *Config) SetPath(p string) {
+	if c.path != p {
+		c.hasLastConfigDigest = false
+		if c.state != nil {
+			c.state.SetPath(StatePath(p))
+		}
+	}
+	c.path = p
+}
+
+// MatchesDiskDigest reports whether data matches the SHA-256 digest of the
+// config.json bytes last loaded from or written to disk.
+func (c *Config) MatchesDiskDigest(data []byte) bool {
+	return c != nil && c.hasLastConfigDigest && sha256.Sum256(data) == c.lastConfigDigest
+}
 
 // Path is where this configuration is saved.
 func (c *Config) Path() string { return c.path }
@@ -792,6 +826,16 @@ func (c *Config) Save() error {
 	if err != nil {
 		return err
 	}
+	digest := sha256.Sum256(data)
+	if len(c.unprotected) == 0 && c.hasLastConfigDigest && c.lastConfigDigest == digest {
+		if _, statErr := os.Stat(c.path); statErr == nil {
+			if err := c.ensureState().Save(); err != nil {
+				return err
+			}
+			c.syncFromState()
+			return nil
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
 		return err
 	}
@@ -818,7 +862,13 @@ func (c *Config) Save() error {
 	}); err != nil {
 		return err
 	}
-	return c.ensureState().Save()
+	c.lastConfigDigest = digest
+	c.hasLastConfigDigest = true
+	if err := c.ensureState().Save(); err != nil {
+		return err
+	}
+	c.syncFromState()
+	return nil
 }
 
 // IsTrusted reports whether root is a workspace the user trusts.
@@ -827,6 +877,18 @@ func (c *Config) IsTrusted(root string) bool { return slices.Contains(c.Trusted,
 func (c *Config) Trust(root string) {
 	if !c.IsTrusted(root) {
 		c.Trusted = append(c.Trusted, root)
+	}
+	if c.state != nil {
+		c.state.tombstones.unmarkTrustedRemoved(root)
+	}
+}
+
+// RevokeTrust removes root from the trusted workspace list and records a
+// tombstone so stale disk state does not resurrect it on merge.
+func (c *Config) RevokeTrust(root string) {
+	c.Trusted = slices.DeleteFunc(c.Trusted, func(t string) bool { return t == root })
+	if c.state != nil {
+		c.state.tombstones.markTrustedRemoved(root)
 	}
 }
 
@@ -840,15 +902,27 @@ func (c *Config) AddRecent(root string) {
 	if len(c.Recent) > MaxRecent {
 		c.Recent = c.Recent[:MaxRecent]
 	}
+	if c.state != nil {
+		c.state.tombstones.unmarkRecentRemoved(root)
+	}
 	c.recentChanged()
 }
 
 func (c *Config) RemoveRecent(root string) {
 	c.Recent = slices.DeleteFunc(c.Recent, func(p string) bool { return p == root })
+	if c.state != nil {
+		c.state.tombstones.markRecentRemoved(root)
+	}
 	c.recentChanged()
 }
 
 func (c *Config) ClearRecent() {
+	if c.state != nil {
+		for _, p := range c.Recent {
+			c.state.tombstones.markRecentRemoved(p)
+		}
+		c.state.tombstones.clearedRecent = true
+	}
 	c.Recent = nil
 	c.recentChanged()
 	if err := c.Save(); err != nil {
@@ -856,14 +930,38 @@ func (c *Config) ClearRecent() {
 	}
 }
 
+// NotifyRecentChanged notifies registered recent-folder listeners after an
+// external state.json reload updates Recent.
+func (c *Config) NotifyRecentChanged() { c.recentChanged() }
+
 // SetRecentHook sets what runs when the recent folders change.
 func (c *Config) SetRecentHook(fn func()) { c.onRecent = fn }
 
+type recentHook struct {
+	id uint64
+	fn func()
+}
+
+var nextRecentHookID atomic.Uint64
+
 // AddRecentHook adds a listener that runs whenever the recent folders
-// change, alongside the main recent hook.
-func (c *Config) AddRecentHook(fn func()) {
-	if fn != nil {
-		c.recentHooks = append(c.recentHooks, fn)
+// change, alongside the main recent hook, and returns an idempotent
+// unsubscribe function.
+func (c *Config) AddRecentHook(fn func()) func() {
+	if c == nil || fn == nil {
+		return func() {}
+	}
+	id := nextRecentHookID.Add(1)
+	c.recentHooks = append(c.recentHooks, recentHook{id: id, fn: fn})
+	removed := false
+	return func() {
+		if removed {
+			return
+		}
+		removed = true
+		c.recentHooks = slices.DeleteFunc(c.recentHooks, func(h recentHook) bool {
+			return h.id == id
+		})
 	}
 }
 
@@ -871,8 +969,8 @@ func (c *Config) recentChanged() {
 	if c.onRecent != nil {
 		c.onRecent()
 	}
-	for _, fn := range c.recentHooks {
-		fn()
+	for _, h := range slices.Clone(c.recentHooks) {
+		h.fn()
 	}
 }
 

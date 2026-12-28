@@ -206,8 +206,7 @@ func (a *App) pinReferences(ch *defChoices) {
 		version: a.referenceDocVersion(ch.from),
 		symbol:  a.referenceSymbol(ch.from),
 	})
-	a.term.focus = nil
-	a.term.setLayout(true, a.term.maximized, panelReferences)
+	a.showPanelView(panelReferences)
 	a.setChoices(nil)
 }
 
@@ -239,8 +238,7 @@ func (a *App) findUsagesPinned() {
 	version := snap.Version()
 	if d == nil {
 		if staticnav.SupportsLanguage(path) {
-			a.term.focus = nil
-			a.term.setLayout(true, a.term.maximized, panelReferences)
+			a.showPanelView(panelReferences)
 			a.staticFallbackPinnedReferences(g, from, path, snap, pos, version)
 		}
 		return
@@ -248,20 +246,17 @@ func (a *App) findUsagesPinned() {
 	m := a.serverFor(d.path)
 	if m == nil {
 		if staticnav.SupportsLanguage(d.path) {
-			a.term.focus = nil
-			a.term.setLayout(true, a.term.maximized, panelReferences)
+			a.showPanelView(panelReferences)
 			a.staticFallbackPinnedReferences(g, from, d.path, snap, pos, version)
 			return
 		}
 		rl.noServer = true
-		a.term.focus = nil
-		a.term.setLayout(true, a.term.maximized, panelReferences)
+		a.showPanelView(panelReferences)
 		return
 	}
 	rl.noServer = false
 	if !a.workspaceTrusted() {
-		a.term.focus = nil
-		a.term.setLayout(true, a.term.maximized, panelReferences)
+		a.showPanelView(panelReferences)
 		if staticnav.SupportsLanguage(d.path) {
 			a.requestTrust(func() { a.findUsagesPinned() })
 			a.staticFallbackPinnedReferences(g, from, d.path, snap, pos, version)
@@ -274,12 +269,10 @@ func (a *App) findUsagesPinned() {
 	a.term.setLayout(a.term.open, false, a.term.view)
 	a.cancelNav()
 	rl.loading, rl.err = true, nil
-	a.term.focus = nil
-	a.term.setLayout(true, a.term.maximized, panelReferences)
+	a.showPanelView(panelReferences)
 	ctx, cancel := m.RequestContext(a.wsCtx)
 	a.navCancel = cancel
-	a.finding = true
-	a.findingLabel = "Finding references…"
+	a.setFinding(true, "Finding references…")
 	seq, gen := a.navSeq, a.gen
 	a.safeGo("app/references/findUsagesPinned", func() {
 		defer cancel()
@@ -306,8 +299,7 @@ func (a *App) findUsagesPinned() {
 			if a.gen != gen || a.navSeq != seq {
 				return
 			}
-			a.finding = false
-			a.findingLabel = ""
+			a.setFinding(false, "")
 			a.navCancel = nil
 			rl.loading = false
 			if d.buf.Version() != version {
@@ -582,12 +574,13 @@ func (a *App) referencesView() {
 			case rl.noServer:
 				ui.Text(locales.MsgNoLanguageServerIsConfiguredForThisFile()).Style(s.FontSize(12), s.TextColor(pal.Muted), s.Padding(12))
 			case rl.pending && a.trustAsk:
+				btnStyle := smallPushButtonStyle()
 				ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8)).Children(func() {
 					ui.Text(a.trustBannerLead()).Style(s.FontSize(12), s.FontWeight(600), s.Width(s.Fill))
 					ui.Text(locales.TrustBannerDetail()).Style(s.FontSize(11), s.TextColor(pal.Muted), s.Width(s.Fill))
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Button(a.trustButtonLabel()).Label(a.trustButtonLabel()).OnClick(a.trust)
-						ui.Button(locales.NotNow()).Label(locales.NotNow()).OnClick(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.PrimaryButton(a.trustButtonLabel()).Label(a.trustButtonLabel()).Style(btnStyle).OnClick(a.trust)
+						ui.Button(locales.NotNow()).Label(locales.NotNow()).Style(btnStyle).OnClick(func() {
 							rl.pending = false
 							a.dismissTrust()
 						})
