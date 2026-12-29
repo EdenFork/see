@@ -2,6 +2,10 @@
 
 User-facing changes are grouped by release. Earlier releases are documented on the [Releases page](https://github.com/wibus-wee/see/releases).
 
+## 0.4.7.eden
+
+- 修复打开带历史会话（已保存标签页）的工作区时编辑器区域一直空白（停留在「No Editor」且继续打开新文件也无法显示）的问题：将布局版本信号提升到应用实例并在会话恢复替换布局时通知视图挂载，同时同步已恢复标签栏的选中状态。
+
 ## 0.4.6.eden
 
 - 合并上游 `wibus-wee/see` 至 `61d865a`（涵盖 `v0.4.6` 及后续 4 笔提交），完整保留 EdenFork 的 Xcode DerivedData 外置 Swift 编译数据库、C# `csharp-ls` / Unity 集成、`--project`/`--goto`、文件树正则隐藏、被忽略目录监听刷新与拖拽移动确认等定制能力。
